@@ -22,7 +22,7 @@ from ..models.ts_api import (
     TsRequest,
     UserType,
 )
-from ._base import BaseClient
+from ._base import BaseClient, tag_list
 
 
 class TableauDatasourcesClient(BaseClient):
@@ -37,12 +37,12 @@ class TableauDatasourcesClient(BaseClient):
         """Add tags, and return all tags of the data source."""
         if not tags_to_add:
             raise ValueError("Argument 'tags_to_add' cannot be empty")
-        body = TagListType(tag=[TagType(label=tag) for tag in tags_to_add])
+        body = tag_list(tags_to_add)
         return self._one(TagListType, "PUT", session, "datasources", datasource_id, "tags", body=body).tag
 
     @ApiVersionAttribute(1, 0)
     def delete_tag_from_data_source(self, session: TableauSession, datasource_id: str, tag: str) -> None:
-        """Remove a tag."""
+        """Remove a tag. One with a slash is refused; use ``client.vizportal`` for it."""
         self._send("DELETE", session, "datasources", datasource_id, "tags", tag)
 
     @ApiVersionAttribute(1, 0)

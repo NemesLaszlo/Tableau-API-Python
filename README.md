@@ -63,7 +63,7 @@ ids = [workbook.id for workbook in vizportal.query_workbooks(session) if workboo
 if ids:
     vizportal.change_workbooks_owner(session, ids, new_owner.id)
 
-# Run everything on a schedule now.
+# Run everything on a schedule now (Tableau Server).
 nightly = next(schedule for schedule in vizportal.query_schedules(session) if schedule.name == "Nightly")
 vizportal.run_schedules(session, nightly.id)
 
@@ -137,6 +137,11 @@ client.permissions.add_project_permissions(
 
 ### Lineage
 
+Lineage shows where the data of a workbook comes from: database → table → data source → workbook. It answers questions
+such as "which workbooks break if I change this table?". Tableau offers it through its Metadata API, which is queried in
+[GraphQL](https://graphql.org/learn/): you name the fields you want and get exactly those back. This lists each workbook
+with the database tables it reads:
+
 ```python
 query = """
 query ($first: Int, $after: String) {
@@ -148,6 +153,24 @@ query ($first: Int, $after: String) {
 for workbook in client.metadata.graphql_nodes(session, query):
     print(workbook["name"], [table["name"] for table in workbook["upstreamTables"]])
 ```
+
+And the other way around, everything that depends on one table:
+
+```python
+query = """
+query ($table: String) {
+  databaseTables(filter: {name: $table}) {
+    database { name }
+    downstreamWorkbooks { name projectName owner { username } }
+  }
+}"""
+for table in client.metadata.graphql(session, query, {"table": "orders"})["data"]["databaseTables"]:
+    print(table["database"]["name"], [workbook["name"] for workbook in table["downstreamWorkbooks"]])
+```
+
+`graphql_nodes` fetches all pages of a `...Connection` query, `graphql` runs any query once. On Tableau Server, an
+administrator has to switch the Metadata API on. You can try out queries in the browser at
+`https://<your server>/metadata/graphiql`.
 
 ### Endpoints without a method
 
@@ -246,8 +269,8 @@ ruff check . && ruff format --check . && mypy
 python scripts/generate_models.py 3.30   # rebuild the models from Tableau's schema
 ```
 
-The tests check requests and answers against that local server, not against every Tableau release. If something behaves
-differently on yours, please [open an issue](https://github.com/NemesLaszlo/Tableau-API-Python/issues).
+Version 2.1 was also tried out on Tableau Server 2025.1.5 and Tableau Cloud 2026.3. If something behaves differently on
+your version, please [open an issue](https://github.com/NemesLaszlo/Tableau-API-Python/issues).
 
 `tests/test_live.py` runs read-only checks against a real server when `TABLEAU_URL`, `TABLEAU_TOKEN_NAME`,
 `TABLEAU_TOKEN_SECRET` and `TABLEAU_SITE` are set.

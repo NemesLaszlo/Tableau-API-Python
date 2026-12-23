@@ -17,8 +17,8 @@ Use the REST API where it does the job, as it is the supported one. VizPortal he
 
 ## IDs
 
-VizPortal identifies everything by an integer. The REST API uses LUIDs. Workbooks, data sources, projects and users have
-both, so they are the bridge between the two:
+VizPortal identifies everything by an integer. The REST API uses LUIDs. Workbooks, data sources, projects, users and
+groups have both, so they are the bridge between the two:
 
 ```mermaid
 flowchart LR
@@ -28,14 +28,17 @@ flowchart LR
     viz -- "workbook.luid" --> rest
 ```
 
-`find_workbook`, `find_datasource`, `find_project` and `find_user` read the list until they meet the LUID. To translate
+`find_workbook`, `find_datasource`, `find_project`, `find_user` and `find_group` read the list until they meet the LUID. To translate
 many, build a dictionary once:
 
 ```python
 workbook_ids = {workbook.luid: workbook.id for workbook in client.vizportal.query_workbooks(session)}
 ```
 
-Schedules, groups, extract refreshes and subscriptions have only the integer. A LUID passed where an integer belongs
+**Overwriting a data source gives it a new integer ID**, while its LUID stays the same. Store LUIDs, and look the integer
+up shortly before you use it.
+
+Schedules, extract refreshes and subscriptions have only the integer. A LUID passed where an integer belongs
 raises `ValueError` before anything is sent.
 
 ## What a call does
@@ -66,8 +69,8 @@ Queries return iterators and fetch a page only when you get to it. An error of V
 | Data sources | `query_datasources`, `query_datasource_pages`, `find_datasource` | `move_datasources`, `rename_datasource`, `change_datasources_owner`, `delete_datasources`, `add_tags_to_datasources`, `remove_tags_from_datasources` |
 | Projects | `query_projects`, `find_project` | `move_projects`, `rename_project`, `change_projects_owner`, `delete_projects` |
 | Users | `query_users`, `find_user`, `query_groups_of_users` | `change_users_role`, `delete_users` |
-| Groups | `query_groups`, `query_group_users` | `change_group_membership`, `delete_groups` |
-| Schedules | `query_schedules` | `run_schedules` |
+| Groups | `query_groups`, `find_group`, `query_group_users` | `change_group_membership`, `delete_groups` |
+| Schedules (Tableau Server) | `query_schedules` | `run_schedules` |
 | Extract refreshes | `query_extract_refreshes_for_workbook`, `query_extract_refreshes_for_datasource`, `query_extract_refreshes_for_schedule` | `change_extract_refreshes_schedule`, `run_extract_refreshes`, `delete_extract_refreshes` |
 | Subscriptions | `query_subscriptions_for_workbook`, `query_subscriptions_for_schedule` | `change_subscriptions_schedule`, `delete_subscriptions` |
 | Session | `get_session_info`, `get_current_site_id` | |
@@ -76,9 +79,20 @@ Queries return iterators and fetch a page only when you get to it. An error of V
 The models are in `tableau_api_client.vizportal`. Fields VizPortal leaves out are `None`, and `raw` holds the complete
 JSON object, so new fields are available before this package knows them.
 
+## Worth knowing
+
+These were seen on Tableau Server 2025.1.5 and Tableau Cloud 2026.3:
+
+- **Lists lag behind changes** by a second or two. A workbook you just published may not be found at once, and a renamed
+  one may still show its old name.
+- **Error code 11** means that there is no item with this ID, for example because a data source was overwritten.
+- **Tableau Cloud does not list schedules.** There, each task has a schedule of its own. `query_schedules` raises
+  `TableauOnlineNotSupportedException`; the ID of the schedule is in the `schedule_id` of an extract refresh.
+- **Workbooks in a personal space** have no project, so their `project` is `None`.
+
 ## Examples
 
-Move the subscriptions of one schedule to another:
+Move the subscriptions of one schedule to another (Tableau Server):
 
 ```python
 site_id = client.vizportal.get_current_site_id(session)

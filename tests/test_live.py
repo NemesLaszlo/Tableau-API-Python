@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
 from tableau_api_client import TableauApiClient, TableauSession
+from tableau_api_client.vizportal import VizPortalPage
 
 URL = os.environ.get("TABLEAU_URL", "")
 pytestmark = pytest.mark.skipif(not URL, reason="TABLEAU_URL is not set")
@@ -49,11 +51,41 @@ def test_vizportal_agrees_with_rest(client: TableauApiClient, session: TableauSe
 
 
 def test_vizportal_lists(client: TableauApiClient, session: TableauSession) -> None:
-    for page in (client.vizportal.query_workbook_pages, client.vizportal.query_datasource_pages):
-        for item in next(page(session, page_size=5)).items:
+    pages: list[VizPortalPage[Any]] = [
+        next(client.vizportal.query_workbook_pages(session, page_size=5)),
+        next(client.vizportal.query_datasource_pages(session, page_size=5)),
+    ]
+    for page in pages:
+        for item in page.items:
             assert item.id is not None
             assert item.luid
             assert item.owner is not None
-            assert item.project is not None
-    assert all(user.id for user in client.vizportal.query_users(session))
-    assert all(group.id for group in client.vizportal.query_groups(session))
+            assert item.owner.user_name
+            in_project = [
+                int(content_id)
+                for container in page.raw["containers"]
+                if container["type"] == "PROJECT"
+                for ids in container["contents"].values()
+                for content_id in ids
+            ]
+            assert (item.project is not None) == bool({item.id, getattr(item, "datasource_id", None)} & {*in_project})
+    assert all(user.id and user.luid and user.user_name for user in client.vizportal.query_users(session))
+    assert all(group.id and group.luid for group in client.vizportal.query_groups(session))
+
+
+def test_tasks_of_a_schedule(client: TableauApiClient, session: TableauSession) -> None:
+    first = next(client.vizportal.paginate(session, "getExtractTasks", "tasks"), None)
+    if first is None:
+        pytest.skip("The site has no extract refreshes")
+    found = client.vizportal.query_extract_refreshes_for_schedule(session, first["scheduleId"])
+    assert int(first["id"]) in {task.id for task in found}
+    assert list(client.vizportal.query_extract_refreshes_for_schedule(session, 999_999_999)) == []
+
+
+def test_answers_fit_the_models(client: TableauApiClient, session: TableauSession) -> None:
+    # An enum value that the models do not know is a warning, and pytest turns warnings into errors.
+    client.metadata.query_databases(session)
+    client.metadata.query_tables(session)
+    client.data_alerts.query_data_alerts(session)
+    client.jobs_tasks_schedules.get_extract_refresh_tasks(session)
+    client.jobs_tasks_schedules.query_jobs(session)

@@ -24,7 +24,7 @@ from ..models.ts_api import (
     WorkbookListType,
     WorkbookType,
 )
-from ._base import BaseClient, view_filters
+from ._base import BaseClient, tag_list, view_filters
 
 Filters = list[tuple[str, str]]
 
@@ -57,7 +57,7 @@ class TableauWorkbooksViewsClient(BaseClient):
 
     @ApiVersionAttribute(1, 0)
     def delete_tag_from_workbook(self, session: TableauSession, workbook_id: str, tag_name: str) -> None:
-        """Remove a tag from a workbook."""
+        """Remove a tag from a workbook. One with a slash is refused; use ``client.vizportal`` for it."""
         self._send("DELETE", session, "workbooks", workbook_id, "tags", tag_name)
 
     # Views
@@ -302,5 +302,5 @@ class TableauWorkbooksViewsClient(BaseClient):
     def _add_tags(self, session: TableauSession, tags: list[str], kind: str, content_id: str) -> list[TagType]:
         if not tags:
             raise ValueError("Argument 'tags_to_add' cannot be empty")
-        body = TagListType(tag=[TagType(label=tag) for tag in tags])
+        body = tag_list(tags)
         return self._one(TagListType, "PUT", session, kind, content_id, "tags", body=body).tag

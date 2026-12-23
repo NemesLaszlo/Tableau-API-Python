@@ -5,9 +5,12 @@ from __future__ import annotations
 import types
 import typing
 from dataclasses import fields
+from enum import EnumMeta, StrEnum
 from functools import lru_cache
 from typing import Any, TypeVar
 
+from xsdata.exceptions import ConverterError
+from xsdata.formats.converter import EnumConverter, converter
 from xsdata.formats.dataclass.context import XmlContext
 from xsdata.formats.dataclass.parsers import XmlParser
 from xsdata.formats.dataclass.parsers.config import ParserConfig
@@ -28,6 +31,29 @@ _CONTEXT = XmlContext()
 # Newer servers send elements this schema does not know; they are skipped instead of failing the response.
 _PARSER_CONFIG = ParserConfig(fail_on_unknown_properties=False, fail_on_unknown_attributes=False)
 _SERIALIZER_CONFIG = SerializerConfig(xml_declaration=False)
+
+
+class _LenientEnumConverter(EnumConverter):
+    """Servers write some values differently than the schema, such as PROJECT for Project."""
+
+    def deserialize(self, value: Any, data_type: EnumMeta | None = None, **kwargs: Any) -> Any:
+        try:
+            return super().deserialize(value, data_type, **kwargs)
+        except ConverterError:
+            for member in typing.cast(Any, data_type or ()):
+                if _plain(member.value) == _plain(value):
+                    return member
+            raise
+
+
+def _plain(value: Any) -> str:
+    return str(value).strip().replace("_", "").lower()
+
+
+# Registered for the enums of this package only, as xsdata's converters are shared by the whole process.
+for _enum in vars(ts_api).values():
+    if isinstance(_enum, type) and issubclass(_enum, StrEnum) and _enum is not StrEnum:
+        converter.register_converter(_enum, _LenientEnumConverter())
 
 
 def parse_response(content: bytes) -> TsResponse:

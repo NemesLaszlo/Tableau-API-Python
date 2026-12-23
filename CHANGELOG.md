@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.1.0 (2026-12-23)
+
+The first release that was tried out on real sites: Tableau Server 2025.1.5 and Tableau Cloud 2026.3.
+
+### Added
+
+- `client.vizportal.find_group`, and more VizPortal fields: `luid`, `minimum_site_role`, `grant_license_mode` and
+  `external_user_enabled` of groups, `description` of data sources, `auth_setting` of users, `last_sent_at` and
+  `detailed_message` of subscriptions.
+- The documentation explains lineage queries and what to expect of VizPortal's lists and IDs.
+
+### Fixed
+
+- `user_name` of VizPortal users and content owners was always `None`.
+- `query_extract_refreshes_for_schedule` and `query_subscriptions_for_schedule` failed on Tableau Cloud.
+- Tags with a space or comma added through the REST API became several tags.
+- Enum values that servers write in another case than Tableau's schema, such as `daily` or `PROJECT`, are now read as
+  enum members instead of text with a warning.
+
+### Changed
+
+- `client.vizportal.query_schedules` raises `TableauOnlineNotSupportedException` on Tableau Cloud, which refuses the
+  request.
+
 ## 2.0.0 (2026-12-23)
 
 A new core, VizPortal, the Metadata API and REST API 3.30. Method names and the order of their arguments are unchanged.

@@ -172,6 +172,8 @@ def test_every_method_sends_the_reviewed_request(
                 assert request.headers["X-Tableau-Auth"] == "TOKEN"
         lines += [full_name, *map(describe, sent)]
     text = "\n".join(lines) + "\n"
+    # xsdata quotes attributes that contain quotes in another way when lxml is not installed.
+    text = text.replace("'\"", '"&quot;').replace("\"'", '&quot;"')
     if os.environ.get("UPDATE_REQUESTS"):
         GOLDEN.write_text(text, encoding="utf-8", newline="\n")
     assert text == GOLDEN.read_text(encoding="utf-8")

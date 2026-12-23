@@ -8,7 +8,13 @@ from datetime import UTC, datetime
 import pytest
 from conftest import Answer, FakeTableau, result
 
-from tableau_api_client import SiteRoleType, TableauApiClient, TableauRequestException, TableauSession
+from tableau_api_client import (
+    SiteRoleType,
+    TableauApiClient,
+    TableauOnlineNotSupportedException,
+    TableauRequestException,
+    TableauSession,
+)
 
 
 def test_workbooks_with_owner_and_project(
@@ -30,7 +36,7 @@ def test_workbooks_with_owner_and_project(
                 "brandNew": {"a": 1},
             }
         ],
-        "users": [{"id": "3", "displayName": "Ann"}],
+        "users": [{"id": "3", "displayName": "Ann", "username": "ann"}],
         "projects": [{"id": "5", "name": "Finance", "contents": {"WORKBOOK": [7]}}],
     }
     second = {"moreItems": False, "workbooks": [{"id": 8, "name": "Costs", "ownerId": 9}], "users": [], "projects": []}
@@ -39,7 +45,7 @@ def test_workbooks_with_owner_and_project(
     assert (sales.id, sales.luid, sales.size, sales.tags, sales.has_extracts) == (7, "AB-1", 1.5, ("x",), True)
     assert sales.updated_at == datetime(2026, 5, 1, 10, tzinfo=UTC)
     assert sales.owner is not None
-    assert sales.owner.display_name == "Ann"
+    assert (sales.owner.display_name, sales.owner.user_name) == ("Ann", "ann")
     assert sales.project is not None
     assert (sales.project.id, sales.project.name) == (5, "Finance")
     assert sales.raw["brandNew"] == {"a": 1}
@@ -123,6 +129,30 @@ def test_actions(tableau: FakeTableau, client: TableauApiClient, session: Tablea
         client.vizportal.change_group_membership(session, 1)
     with pytest.raises(ValueError):
         client.vizportal.add_tags_to_workbooks(session, 4, [])
+
+
+def test_names_as_the_server_writes_them(
+    tableau: FakeTableau, client: TableauApiClient, session: TableauSession
+) -> None:
+    tableau.answers = [
+        result({"users": [{"id": "1", "username": "ann"}]}),
+        result({"groups": [{"id": "2", "groupLuid": "AB-2", "minimumSiteRole": "Viewer"}]}),
+    ]
+    assert [user.user_name for user in client.vizportal.query_users(session)] == ["ann"]
+    group = client.vizportal.find_group(session, "ab-2")
+    assert group is not None
+    assert (group.id, group.luid, group.minimum_site_role) == (2, "AB-2", "Viewer")
+
+
+@pytest.mark.parametrize("method", ["query_extract_refreshes_for_schedule", "query_subscriptions_for_schedule"])
+def test_schedule_is_not_looked_up_on_cloud(tableau: FakeTableau, session: TableauSession, method: str) -> None:
+    client = TableauApiClient(tableau.url, api_version="3.30", is_tableau_cloud=True)
+    tableau.answers = [result({"tasks": [], "subscriptions": []})]
+    assert list(getattr(client.vizportal, method)(session, 1)) == []
+    assert len(tableau.requests) == 1
+    assert "getSchedules" not in tableau.requests[0].path
+    with pytest.raises(TableauOnlineNotSupportedException):
+        client.vizportal.query_schedules(session)
 
 
 @pytest.mark.parametrize("method", ["query_extract_refreshes_for_schedule", "query_subscriptions_for_schedule"])

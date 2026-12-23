@@ -13,7 +13,7 @@ import requests
 
 from ..exceptions import TableauResponseException
 from ..models.tableau_session import TableauSession
-from ..models.ts_api import PaginationType, TsResponse
+from ..models.ts_api import PaginationType, TagListType, TagType, TsResponse
 
 if TYPE_CHECKING:
     from ..tableau_api_client import TableauApiClient
@@ -143,6 +143,16 @@ class BaseClient:
         """Stream a binary answer to a file, without holding it in memory."""
         with self._send("GET", session, *path, params=params, stream=True) as response:
             return self._api_client.save_response(response, Path(destination), fallback_name)
+
+
+def tag_list(tags: Iterable[str]) -> TagListType:
+    """The body that adds tags. Tableau splits a label at spaces and commas unless it is in quotes."""
+    return TagListType(tag=[TagType(label=f'"{tag}"' if _splits(tag) else tag) for tag in tags])
+
+
+def _splits(tag: str) -> bool:
+    quoted = len(tag) > 1 and tag.startswith('"') and tag.endswith('"')
+    return not quoted and any(character.isspace() or character == "," for character in tag)
 
 
 def view_filters(filters: Iterable[tuple[str, Any]] | None) -> list[tuple[str, Any]]:

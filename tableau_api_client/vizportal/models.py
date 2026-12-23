@@ -86,7 +86,7 @@ class ContentUser(VizPortalModel):
     id: int | None = None
     display_name: str | None = None
     domain_name: str | None = None
-    user_name: str | None = None
+    user_name: str | None = field(default=None, metadata={"json": "username"})
     has_server_display: bool | None = None
     read_only: bool | None = None
 
@@ -101,7 +101,10 @@ class ContentProject(VizPortalModel):
 
 @dataclass(frozen=True, kw_only=True)
 class Workbook(VizPortalModel):
-    """A workbook. ``owner`` and ``project`` come from the same answer, so they cost no extra request."""
+    """A workbook. ``owner`` and ``project`` come from the same answer, so they cost no extra request.
+
+    ``project`` is None for a workbook in someone's personal space.
+    """
 
     id: int | None = None
     luid: str | None = None
@@ -165,13 +168,15 @@ class DataQualityIndicator(VizPortalModel):
 class Datasource(VizPortalModel):
     """A published data source.
 
-    The other calls take its ``id``. ``datasource_id`` is its key in the ``datasources`` table of the repository.
+    The other calls take its ``id``, which **changes when the data source is overwritten**. ``luid`` and
+    ``datasource_id``, its key in the ``datasources`` table of the repository, stay the same.
     """
 
     id: int | None = None
     datasource_id: int | None = None
     luid: str | None = None
     name: str | None = None
+    description: str | None = None
     owner_id: int | None = None
     owner: ContentUser | None = field(default=None, metadata={"joined": True})
     project: ContentProject | None = field(default=None, metadata={"joined": True})
@@ -233,13 +238,14 @@ class User(VizPortalModel):
 
     id: int | None = None
     luid: str | None = None
-    user_name: str | None = None
+    user_name: str | None = field(default=None, metadata={"json": "username"})
     display_name: str | None = None
     domain_name: str | None = None
     site_role: str | None = None
     last_sign_in: datetime | None = None
     has_email: bool | None = None
     notification_enabled: bool | None = None
+    auth_setting: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -247,10 +253,14 @@ class Group(VizPortalModel):
     """A group of the site."""
 
     id: int | None = None
+    luid: str | None = field(default=None, metadata={"json": "groupLuid"})
     name: str | None = None
     domain_name: str | None = None
     user_count: int | None = None
     is_all_users_group: bool | None = None
+    external_user_enabled: bool | None = None
+    minimum_site_role: str | None = None
+    grant_license_mode: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -317,6 +327,8 @@ class Subscription(VizPortalModel):
     run_next_at: datetime | None = None
     suspended: bool | None = None
     failed: bool | None = None
+    detailed_message: str | None = None
+    last_sent_at: datetime | None = None
     attach_image: bool | None = None
     attach_pdf: bool | None = None
     page_orientation: str | None = None

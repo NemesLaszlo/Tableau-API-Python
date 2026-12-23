@@ -45,7 +45,7 @@ data_alerts.delete_data_alert
   DELETE /api/3.30/sites/SITE/dataAlerts/DATA_ALERT_ID
 datasources.add_tags_to_data_source
   PUT /api/3.30/sites/SITE/datasources/DATASOURCE_ID/tags
-    <tsRequest><tags><tag label="one"/><tag label="two words"/></tags></tsRequest>
+    <tsRequest><tags><tag label="one"/><tag label="&quot;two words&quot;"/></tags></tsRequest>
 datasources.delete_tag_from_data_source
   DELETE /api/3.30/sites/SITE/datasources/DATASOURCE_ID/tags/TAG
 datasources.query_data_source
@@ -556,6 +556,9 @@ vizportal.delete_users
 vizportal.query_groups
   POST /vizportal/api/web/v1/getGroups
     {"method": "getGroups", "params": {"order": [{"field": "name", "ascending": true}], "page": {"startIndex": 0, "maxItems": 100}}}
+vizportal.find_group
+  POST /vizportal/api/web/v1/getGroups
+    {"method": "getGroups", "params": {"order": [{"field": "name", "ascending": true}], "page": {"startIndex": 0, "maxItems": 100}}}
 vizportal.query_group_users
   POST /vizportal/api/web/v1/getSiteUsers
     {"method": "getSiteUsers", "params": {"filter": {"operator": "and", "clauses": [{"operator": "has", "field": "groupIds", "value": "11"}]}, "order": [{"field": "displayName", "ascending": true}], "page": {"startIndex": 0, "maxItems": 100}}}
@@ -623,10 +626,10 @@ webhooks.delete_webhook
   DELETE /api/3.30/sites/SITE/webhooks/WEBHOOK_ID
 workbooks_views.add_tags_to_view
   PUT /api/3.30/sites/SITE/views/VIEW_ID/tags
-    <tsRequest><tags><tag label="one"/><tag label="two words"/></tags></tsRequest>
+    <tsRequest><tags><tag label="one"/><tag label="&quot;two words&quot;"/></tags></tsRequest>
 workbooks_views.add_tags_to_workbook
   PUT /api/3.30/sites/SITE/workbooks/WORKBOOK_ID/tags
-    <tsRequest><tags><tag label="one"/><tag label="two words"/></tags></tsRequest>
+    <tsRequest><tags><tag label="one"/><tag label="&quot;two words&quot;"/></tags></tsRequest>
 workbooks_views.delete_tag_from_view
   DELETE /api/3.30/sites/SITE/views/VIEW_ID/tags/TAG_NAME
 workbooks_views.delete_tag_from_workbook

@@ -6,6 +6,7 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from xml.etree import ElementTree
 
 import pytest
 import requests
@@ -13,6 +14,7 @@ from conftest import Answer, FakeTableau, xml
 from xsdata.exceptions import ConverterWarning
 
 from tableau_api_client import (
+    DataAlertTypeFrequency,
     ServerInfo,
     TableauApiClient,
     TableauApiVersionException,
@@ -393,3 +395,20 @@ def test_unknown_enum_value_is_kept_as_text(
     tableau.answers = [xml('<user id="u1" siteRole="FutureRole"/>')]
     with pytest.warns(ConverterWarning, match="FutureRole"):
         assert client.users_groups.query_user(session, "u1").site_role == "FutureRole"
+
+
+@pytest.mark.parametrize("value", ["daily", "Daily", "DAILY"])
+def test_enum_values_in_another_case(
+    tableau: FakeTableau, client: TableauApiClient, session: TableauSession, value: str
+) -> None:
+    tableau.answers = [xml(f'<dataAlert id="a1" frequency="{value}"/>')]
+    assert client.data_alerts.query_data_alert(session, "a1").frequency is DataAlertTypeFrequency.DAILY
+
+
+def test_tags_that_tableau_would_split_are_quoted(
+    tableau: FakeTableau, client: TableauApiClient, session: TableauSession
+) -> None:
+    tableau.answers = [xml("<tags/>")]
+    client.workbooks_views.add_tags_to_workbook(session, "w1", ["one", "two words", "a,b", '"is quoted"'])
+    labels = [tag.get("label") for tag in ElementTree.fromstring(tableau.requests[0].body).iter("tag")]
+    assert labels == ["one", '"two words"', '"a,b"', '"is quoted"']

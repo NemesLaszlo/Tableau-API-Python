@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 
 from .._http import retry_after_seconds
 from .._urls import path_of
+from ..attributes import OnPremiseOnlyAttribute
 from ..clients._base import BaseClient
 from ..exceptions import TableauRequestException
 from ..models.tableau_session import TableauSession
@@ -30,7 +31,7 @@ from .models import (
 )
 
 M = TypeVar("M", bound=VizPortalModel)
-L = TypeVar("L", Workbook, Datasource, Project, User)
+L = TypeVar("L", Workbook, Datasource, Project, User, Group)
 Id = int | str
 Ids = int | str | Iterable[int | str]
 
@@ -43,8 +44,9 @@ class VizPortalClient(BaseClient):
     It fills gaps of the REST API, such as acting on many items in one request or running all tasks of a schedule. It
     takes the same session as the REST API.
 
-    VizPortal knows content by **integer IDs**, not by the LUIDs of the REST API. Workbooks, data sources, projects and
-    users carry both, and the ``find_*`` methods turn a LUID into the VizPortal object. All actions take one ID or many.
+    VizPortal knows content by **integer IDs**, not by the LUIDs of the REST API. Workbooks, data sources, projects,
+    users and groups carry both, and the ``find_*`` methods turn a LUID into the VizPortal object. All actions take one
+    ID or many. Lists can lag a second or two behind a change.
 
     Tableau does not document or support VizPortal and can change it in any release. Every model keeps the server's
     answer in ``raw``, and :meth:`request` calls methods that have no wrapper here.
@@ -248,6 +250,10 @@ class VizPortalClient(BaseClient):
         """Iterate over the groups of the site by name, each with the number of its users."""
         return self._items(session, "getGroups", "groups", Group, _query(order_by="name"))
 
+    def find_group(self, session: TableauSession, luid: str) -> Group | None:
+        """Find a group by the LUID the REST API uses, or None."""
+        return _by_luid(self.query_groups(session), luid)
+
     def query_group_users(self, session: TableauSession, group_id: Id) -> Iterator[User]:
         """Iterate over the users of a group by display name."""
         query = _query({"groupIds": _id(group_id)}, "displayName", operator="has")
@@ -286,10 +292,11 @@ class VizPortalClient(BaseClient):
 
     # Schedules
 
+    @OnPremiseOnlyAttribute()
     def query_schedules(
         self, session: TableauSession, site_id: Id | None = None, schedule_id: Id | None = None
     ) -> Iterator[Schedule]:
-        """Iterate over the schedules by name.
+        """Iterate over the schedules by name. Tableau Cloud refuses this; its tasks have schedules of their own.
 
         Args:
             session: The session to use.
@@ -479,7 +486,10 @@ class VizPortalClient(BaseClient):
         return _if(condition, self._items(session, "getSubscriptions", "subscriptions", Subscription, query))
 
     def _has_schedule(self, session: TableauSession, schedule_id: Id, site_id: Id | None) -> bool:
-        # The queries below a schedule fail for a schedule that does not exist.
+        # Tableau Server fails the queries below a schedule that does not exist. Tableau Cloud answers them with an
+        # empty list, and does not list schedules.
+        if self._api_client.is_tableau_cloud:
+            return True
         query = {**_query(_some(siteId=site_id, id=schedule_id)), "page": {"startIndex": 0, "maxItems": 1}}
         return bool(_objects(self._call(session, "getSchedules", query), "schedules"))
 
