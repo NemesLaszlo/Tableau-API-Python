@@ -1,107 +1,39 @@
-"""
-Tableau API Client - A Python library for interacting with Tableau Server REST API.
+"""Client for the Tableau REST API, the Metadata API and VizPortal.
 
-This package provides a comprehensive Python client for the Tableau Server REST API,
-including support for authentication, data sources, workbooks, users, groups, projects,
-and more.
+Example::
 
-Example usage:
     from tableau_api_client import TableauApiClient
-    
-    client = TableauApiClient('https://my-tableau-server.com', api_version='3.19')
-    # Use the client to interact with Tableau Server
+
+    client = TableauApiClient("https://tableau.example.com")
+    with client.authentication.sign_in_with_pat("token-name", "token-secret", "MySite") as session:
+        for workbook in client.paginate(client.workbooks_views.query_workbooks_for_site, session):
+            print(workbook.name)
 """
 
-# Main API Client
+import logging as _logging
+
+from . import attributes, clients, enums, exceptions, models, vizportal
+from ._version import __version__
+from .attributes import *  # noqa: F403
+from .clients import *  # noqa: F403
+from .enums import *  # noqa: F403
+from .exceptions import *  # noqa: F403
+from .models import *  # noqa: F403
 from .tableau_api_client import TableauApiClient
+from .vizportal import VizPortalClient
 
-# All model types from the generated API models
-from .models import *
-
-# Client modules
-from .clients import (
-    TableauAuthenticationClient,
-    TableauDatasourcesClient,
-    TableauFavoritesClient,
-    TableauFlowsClient,
-    TableauJobsTasksSchedulesClient,
-    TableauPermissionsClient,
-    TableauProjectsClient,
-    TableauPublishingClient,
-    TableauRevisionsClient,
-    TableauServerInfoClient,
-    TableauSitesClient,
-    TableauSubscriptionsClient,
-    TableauUsersGroupsClient,
-    TableauWorkbooksViewsClient
-)
-
-# Enums
-from .enums import (
-    DatasourceFileType,
-    Orientation,
-    PageOrientation,
-    PageType,
-    TableauImageWidth,
-    WorkbookFileType,
-)
-
-# Exceptions
-from .exceptions import (
-    TableauApiVersionException,
-    TableauOnlineNotSupportedException,
-    TableauRequestException,
-)
-
-# Attributes/Decorators
-from .attributes import (
-    ApiVersionAttribute,
-    OnPremiseOnlyAttribute,
-)
-
-# Version info
-__version__ = "1.0.0"
-__author__ = "Laszlo Nemes"
-__email__ = "wow.laszlo@gmail.com"
-
-# Main exports - what users get when they do "from tableau_api_client import *"
-__all__ = [
-    # Main client
+# The models of VizPortal stay in tableau_api_client.vizportal, as they have names such as Workbook.
+__all__ = [  # noqa: PLE0604
     "TableauApiClient",
-    
-    # Client modules
-    "TableauAuthenticationClient",
-    "TableauDatasourcesClient", 
-    "TableauFavoritesClient",
-    "TableauFlowsClient",
-    "TableauJobsTasksSchedulesClient",
-    "TableauPermissionsClient",
-    "TableauProjectsClient", 
-    "TableauPublishingClient",
-    "TableauRevisionsClient",
-    "TableauServerInfoClient",
-    "TableauSitesClient",
-    "TableauSubscriptionsClient",
-    "TableauUsersGroupsClient",
-    "TableauWorkbooksViewsClient",
-    
-    # Enums
-    "DatasourceFileType",
-    "Orientation", 
-    "PageOrientation",
-    "PageType",
-    "TableauImageWidth",
-    "WorkbookFileType",
-    
-    # Exceptions
-    "TableauApiVersionException",
-    "TableauOnlineNotSupportedException",
-    "TableauRequestException",
-    
-    # Attributes/Decorators
-    "ApiVersionAttribute",
-    "OnPremiseOnlyAttribute",
+    "VizPortalClient",
+    "__version__",
+    *attributes.__all__,
+    *clients.__all__,
+    *enums.__all__,
+    *exceptions.__all__,
+    *models.__all__,
+    "vizportal",
 ]
 
-from .models import __all__ as models_all
-__all__.extend(models_all)
+# Where log output goes is up to the application.
+_logging.getLogger("tableau_api_client").addHandler(_logging.NullHandler())

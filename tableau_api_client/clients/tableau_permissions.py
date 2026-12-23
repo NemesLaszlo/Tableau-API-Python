@@ -1,835 +1,367 @@
-from typing import List, TYPE_CHECKING
-from tableau_api_client.models.ts_api import (
-    PermissionsType, DataSourceType, ProjectType, WorkbookType, GranteeCapabilitiesType, TaskType, TaskExtractRefreshType,
-    CapabilityTypeName, CapabilityTypeMode
+"""Permissions on content, and the default permissions of projects."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from ..attributes import ApiVersionAttribute, OnPremiseOnlyAttribute
+from ..models.tableau_session import TableauSession
+from ..models.ts_api import (
+    CapabilityType,
+    CapabilityTypeMode,
+    CapabilityTypeName,
+    DataSourceType,
+    FlowType,
+    GranteeCapabilitiesType,
+    GroupType,
+    PermissionsType,
+    ProjectType,
+    TaskExtractRefreshType,
+    TaskType,
+    UserType,
+    ViewType,
+    WorkbookType,
 )
-from tableau_api_client.models.tableau_session import TableauSession
-from tableau_api_client.attributes.api_version_attribute import ApiVersionAttribute
+from ._base import BaseClient
 
-if TYPE_CHECKING:
-    from tableau_api_client.tableau_api_client import TableauApiClient
+Grants = list[GranteeCapabilitiesType]
 
 
-class TableauPermissionsClient:
-    """Client for Tableau Server permissions operations"""
-    
-    def __init__(self, api_client: "TableauApiClient"):
-        """
-        Initialize permissions client
-        
-        Args:
-            api_client: Instance of TableauApiClient
-        """
-        self._api_client = api_client
+def grantee_capabilities(
+    *,
+    user_id: str | None = None,
+    group_id: str | None = None,
+    allow: Iterable[CapabilityTypeName] = (),
+    deny: Iterable[CapabilityTypeName] = (),
+) -> GranteeCapabilitiesType:
+    """Build the capabilities of one user or group, for the ``add_*_permissions`` methods.
 
-    @ApiVersionAttribute(2, 0)
-    def add_data_source_permissions(self, 
-                                  session: TableauSession, 
-                                  datasource_id: str, 
-                                  grantee_capabilities: List[GranteeCapabilitiesType]) -> PermissionsType:
-        """
-        Adds permissions to the specified data source for a Tableau Server user or group. 
-        You can specify multiple sets of permissions using one call. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            datasource_id: The ID of the datasource
-            grantee_capabilities: The permissions to assign. Permissions can either be for a user or group
-            
-        Returns:
-            PermissionsType: The updated permissions
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("datasource_id", datasource_id), 
-            ("grantee_capabilities", grantee_capabilities)
-        )
-        
-        # Create permissions object
-        permissions = PermissionsType()
-        permissions.datasource = DataSourceType()
-        permissions.datasource.id = datasource_id
-        permissions.grantee_capabilities = grantee_capabilities
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/datasources/{datasource_id}/permissions")
-        request_body = self._api_client.get_object_as_request_content(permissions)
-        
-        response_content = self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=request_body
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
+    Example::
+
+        grantee_capabilities(group_id=group.id, allow=[CapabilityTypeName.READ], deny=[CapabilityTypeName.EXPORT_DATA])
+    """
+    if bool(user_id) == bool(group_id):
+        raise ValueError("Pass either user_id or group_id")
+    capabilities = [CapabilityType(name=name, mode=CapabilityTypeMode.ALLOW) for name in allow]
+    capabilities += [CapabilityType(name=name, mode=CapabilityTypeMode.DENY) for name in deny]
+    if not capabilities:
+        raise ValueError("Pass at least one capability to allow or deny")
+    return GranteeCapabilitiesType(
+        user=UserType(id=user_id) if user_id else None,
+        group=GroupType(id=group_id) if group_id else None,
+        capabilities=GranteeCapabilitiesType.Capabilities(capability=capabilities),
+    )
+
+
+class TableauPermissionsClient(BaseClient):
+    """Permissions. An ``add`` method adds capabilities; to change one from Allow to Deny, delete it first."""
+
+    namespace = "permissions"
+
+    # Adding
 
     @ApiVersionAttribute(2, 0)
-    def add_project_permissions(self, 
-                              session: TableauSession, 
-                              project_id: str, 
-                              grantee_capabilities: List[GranteeCapabilitiesType]) -> PermissionsType:
-        """
-        Adds permissions to the specified project for a Tableau Server user or group. 
-        You can specify multiple sets of permissions using one call. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            grantee_capabilities: The permissions to assign. Permissions can either be for a user or group
-            
-        Returns:
-            PermissionsType: The updated permissions
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("grantee_capabilities", grantee_capabilities)
-        )
-        
-        # Create permissions object
-        permissions = PermissionsType()
-        permissions.project = ProjectType()
-        permissions.project.id = project_id
-        permissions.grantee_capabilities = grantee_capabilities
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/projects/{project_id}/permissions")
-        request_body = self._api_client.get_object_as_request_content(permissions)
-        
-        response_content = self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=request_body
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
+    def add_data_source_permissions(
+        self, session: TableauSession, datasource_id: str, grantee_capabilities: Grants
+    ) -> PermissionsType:
+        """Add permissions to a data source."""
+        body = PermissionsType(datasource=DataSourceType(id=datasource_id), grantee_capabilities=grantee_capabilities)
+        return self._add(session, body, "datasources", datasource_id, "permissions")
+
+    @ApiVersionAttribute(3, 3)
+    def add_flow_permissions(
+        self, session: TableauSession, flow_id: str, grantee_capabilities: Grants
+    ) -> PermissionsType:
+        """Add permissions to a flow."""
+        body = PermissionsType(flow=FlowType(id=flow_id), grantee_capabilities=grantee_capabilities)
+        return self._add(session, body, "flows", flow_id, "permissions")
 
     @ApiVersionAttribute(2, 0)
-    def add_default_permissions_for_workbooks(self, 
-                                            session: TableauSession, 
-                                            project_id: str, 
-                                            grantee_capabilities: List[GranteeCapabilitiesType]) -> PermissionsType:
-        """
-        Adds permissions to the specified project that will be applied by default to new workbooks 
-        as they are added to the project. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            grantee_capabilities: The permissions to assign. Permissions can either be for a user or group
-            
-        Returns:
-            PermissionsType: The updated permissions
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("grantee_capabilities", grantee_capabilities)
-        )
-        
-        # Create permissions object
-        permissions = PermissionsType()
-        permissions.grantee_capabilities = grantee_capabilities
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/projects/{project_id}/default-permissions/workbooks")
-        request_body = self._api_client.get_object_as_request_content(permissions)
-        
-        response_content = self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=request_body
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
-
-    @ApiVersionAttribute(2, 0)
-    def add_default_permissions_for_data_sources(self, 
-                                                session: TableauSession, 
-                                                project_id: str, 
-                                                grantee_capabilities: List[GranteeCapabilitiesType]) -> PermissionsType:
-        """
-        Adds permissions to the specified project that will be applied by default to new DataSources 
-        as they are added to the project. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            grantee_capabilities: The permissions to assign. Permissions can either be for a user or group
-            
-        Returns:
-            PermissionsType: The updated permissions
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("grantee_capabilities", grantee_capabilities)
-        )
-        
-        # Create permissions object
-        permissions = PermissionsType()
-        permissions.grantee_capabilities = grantee_capabilities
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/projects/{project_id}/default-permissions/datasources")
-        request_body = self._api_client.get_object_as_request_content(permissions)
-        
-        response_content = self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=request_body
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
-
-    @ApiVersionAttribute(2, 0)
-    def add_workbook_permissions(self, 
-                               session: TableauSession, 
-                               workbook_id: str, 
-                               grantee_capabilities: List[GranteeCapabilitiesType]) -> PermissionsType:
-        """
-        Adds permissions to the specified workbook for a Tableau Server user or group. 
-        You can specify multiple sets of permissions using one call. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            workbook_id: The ID of the workbook
-            grantee_capabilities: The permissions to assign. Permissions can either be for a user or group
-            
-        Returns:
-            PermissionsType: The updated permissions
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("workbook_id", workbook_id), 
-            ("grantee_capabilities", grantee_capabilities)
-        )
-        
-        # Create permissions object
-        permissions = PermissionsType()
-        permissions.workbook = WorkbookType()
-        permissions.workbook.id = workbook_id
-        permissions.grantee_capabilities = grantee_capabilities
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/workbooks/{workbook_id}/permissions")
-        request_body = self._api_client.get_object_as_request_content(permissions)
-        
-        response_content = self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=request_body
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
-
-    @ApiVersionAttribute(2, 8)
-    def add_workbook_to_schedule(self, 
-                               session: TableauSession, 
-                               workbook_id: str, 
-                               schedule_id: str, 
-                               grantee_capabilities: List[GranteeCapabilitiesType]) -> PermissionsType:
-        """
-        Adds a task to refresh a workbook to an existing schedule. Versions 2.8+
-        
-        Args:
-            session: TableauSession object
-            workbook_id: The ID of the workbook
-            schedule_id: The ID of the schedule
-            grantee_capabilities: The permissions to assign. Permissions can either be for a user or group
-            
-        Returns:
-            PermissionsType: The updated permissions
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("workbook_id", workbook_id), 
-            ("schedule_id", schedule_id), 
-            ("grantee_capabilities", grantee_capabilities)
-        )
-        
-        # Create task object
-        task = TaskType()
-        task.extract_refresh = TaskExtractRefreshType()
-        task.extract_refresh.workbook = WorkbookType()
-        task.extract_refresh.workbook.id = workbook_id
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/schedules/{schedule_id}/workbooks")
-        request_body = self._api_client.get_object_as_request_content(task)
-        
-        response_content = self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=request_body
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
-
-    # Query methods
-    @ApiVersionAttribute(2, 0)
-    def query_data_source_permissions(self, 
-                                    session: TableauSession, 
-                                    datasource_id: str) -> PermissionsType:
-        """
-        Returns a list of permissions for a specific data source. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            datasource_id: The ID of the datasource
-            
-        Returns:
-            PermissionsType: The permissions for the data source
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("datasource_id", datasource_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/datasources/{datasource_id}/permissions")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
-
-    @ApiVersionAttribute(2, 0)
-    def query_project_permissions(self, 
-                                session: TableauSession, 
-                                project_id: str) -> PermissionsType:
-        """
-        Returns a list of permissions for a specific project. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            
-        Returns:
-            PermissionsType: The permissions for the project
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/projects/{project_id}/permissions")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
-
-    @ApiVersionAttribute(2, 0)
-    def query_default_permissions_for_workbooks(self, 
-                                              session: TableauSession, 
-                                              project_id: str) -> PermissionsType:
-        """
-        Returns a list of default permissions for workbooks of a specific project. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            
-        Returns:
-            PermissionsType: The default permissions for workbooks in the project
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/projects/{project_id}/default-permissions/workbooks")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
-
-    @ApiVersionAttribute(2, 0)
-    def query_default_permissions_for_data_sources(self, 
-                                                  session: TableauSession, 
-                                                  project_id: str) -> PermissionsType:
-        """
-        Returns a list of default permissions for data sources of a specific project. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            
-        Returns:
-            PermissionsType: The default permissions for data sources in the project
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/projects/{project_id}/default-permissions/datasources")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
+    def add_project_permissions(
+        self, session: TableauSession, project_id: str, grantee_capabilities: Grants
+    ) -> PermissionsType:
+        """Add permissions to a project itself, not to the content in it."""
+        body = PermissionsType(project=ProjectType(id=project_id), grantee_capabilities=grantee_capabilities)
+        return self._add(session, body, "projects", project_id, "permissions")
 
     @ApiVersionAttribute(3, 2)
-    def query_view_permissions(self, 
-                             session: TableauSession, 
-                             view_id: str) -> PermissionsType:
-        """
-        Returns a list of permissions for a specific view.
-        
-        Args:
-            session: TableauSession object
-            view_id: The ID of the view to get permissions for
-            
-        Returns:
-            PermissionsType: The permissions for the view
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("view_id", view_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/views/{view_id}/permissions")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
+    def add_view_permissions(
+        self, session: TableauSession, view_id: str, grantee_capabilities: Grants
+    ) -> PermissionsType:
+        """Add permissions to a view. They count only if the workbook does not show its sheets as tabs."""
+        body = PermissionsType(view=ViewType(id=view_id), grantee_capabilities=grantee_capabilities)
+        return self._add(session, body, "views", view_id, "permissions")
 
     @ApiVersionAttribute(2, 0)
-    def query_workbook_permissions(self, 
-                                 session: TableauSession, 
-                                 workbook_id: str) -> PermissionsType:
-        """
-        Returns a list of permissions for a specific workbook. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            workbook_id: The ID of the workbook
-            
-        Returns:
-            PermissionsType: The permissions for the workbook
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("workbook_id", workbook_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/workbooks/{workbook_id}/permissions")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        return self._api_client.get_response_as_object(response_content, PermissionsType)
-
-    # Delete methods for users
-    @ApiVersionAttribute(2, 0)
-    def delete_data_source_permission_for_user(self, 
-                                              session: TableauSession, 
-                                              datasource_id: str, 
-                                              user_id: str,
-                                              capability_name: CapabilityTypeName, 
-                                              capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a data source permission for a specific user. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            datasource_id: The ID of the datasource
-            user_id: The ID of the user
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("datasource_id", datasource_id), 
-            ("user_id", user_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/datasources/{datasource_id}/permissions/users/{user_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def add_workbook_permissions(
+        self, session: TableauSession, workbook_id: str, grantee_capabilities: Grants
+    ) -> PermissionsType:
+        """Add permissions to a workbook."""
+        body = PermissionsType(workbook=WorkbookType(id=workbook_id), grantee_capabilities=grantee_capabilities)
+        return self._add(session, body, "workbooks", workbook_id, "permissions")
 
     @ApiVersionAttribute(2, 0)
-    def delete_data_source_permission_for_group(self, 
-                                               session: TableauSession, 
-                                               datasource_id: str, 
-                                               group_id: str,
-                                               capability_name: CapabilityTypeName, 
-                                               capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a data source permission for a specific group. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            datasource_id: The ID of the datasource
-            group_id: The ID of the group
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("datasource_id", datasource_id), 
-            ("group_id", group_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/datasources/{datasource_id}/permissions/groups/{group_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def add_default_permissions_for_workbooks(
+        self, session: TableauSession, project_id: str, grantee_capabilities: Grants
+    ) -> PermissionsType:
+        """Add default permissions for the workbooks of a project."""
+        body = PermissionsType(grantee_capabilities=grantee_capabilities)
+        return self._add(session, body, "projects", project_id, "default-permissions", "workbooks")
 
     @ApiVersionAttribute(2, 0)
-    def delete_project_permission_for_user(self, 
-                                          session: TableauSession, 
-                                          project_id: str, 
-                                          user_id: str,
-                                          capability_name: CapabilityTypeName, 
-                                          capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a project permission for a specific user. Available in all versions.
-        
+    def add_default_permissions_for_data_sources(
+        self, session: TableauSession, project_id: str, grantee_capabilities: Grants
+    ) -> PermissionsType:
+        """Add default permissions for the data sources of a project."""
+        body = PermissionsType(grantee_capabilities=grantee_capabilities)
+        return self._add(session, body, "projects", project_id, "default-permissions", "datasources")
+
+    @ApiVersionAttribute(2, 8)
+    @OnPremiseOnlyAttribute()
+    def add_workbook_to_schedule(
+        self,
+        session: TableauSession,
+        workbook_id: str,
+        schedule_id: str,
+        grantee_capabilities: Grants | None = None,
+    ) -> TaskType:
+        """Add the extract refresh of a workbook to a schedule.
+
         Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            user_id: The ID of the user
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
+            session: The session to use.
+            workbook_id: LUID of the workbook.
+            schedule_id: LUID of the schedule.
+            grantee_capabilities: Not used; accepted for compatibility with version 1.
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("user_id", user_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/projects/{project_id}/permissions/users/{user_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+        body = TaskType(extract_refresh=TaskExtractRefreshType(workbook=WorkbookType(id=workbook_id)))
+        return self._one(TaskType, "PUT", session, "schedules", schedule_id, "workbooks", body=body)
+
+    # Querying
 
     @ApiVersionAttribute(2, 0)
-    def delete_project_permission_for_group(self, 
-                                           session: TableauSession, 
-                                           project_id: str, 
-                                           group_id: str,
-                                           capability_name: CapabilityTypeName, 
-                                           capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a project permission for a specific group. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            group_id: The ID of the group
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("group_id", group_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/projects/{project_id}/permissions/groups/{group_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def query_data_source_permissions(self, session: TableauSession, datasource_id: str) -> PermissionsType:
+        """Get the permissions of a data source."""
+        return self._query(session, "datasources", datasource_id, "permissions")
+
+    @ApiVersionAttribute(3, 3)
+    def query_flow_permissions(self, session: TableauSession, flow_id: str) -> PermissionsType:
+        """Get the permissions of a flow."""
+        return self._query(session, "flows", flow_id, "permissions")
 
     @ApiVersionAttribute(2, 0)
-    def delete_default_data_source_permission_for_user(self, 
-                                                      session: TableauSession, 
-                                                      project_id: str, 
-                                                      user_id: str,
-                                                      capability_name: CapabilityTypeName, 
-                                                      capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a default project data source permission for a specific user. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            user_id: The ID of the user
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("user_id", user_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/projects/{project_id}/default-permissions/datasources/users/{user_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def query_project_permissions(self, session: TableauSession, project_id: str) -> PermissionsType:
+        """Get the permissions of a project itself, not of the content in it."""
+        return self._query(session, "projects", project_id, "permissions")
+
+    @ApiVersionAttribute(3, 2)
+    def query_view_permissions(self, session: TableauSession, view_id: str) -> PermissionsType:
+        """Get the permissions of a view."""
+        return self._query(session, "views", view_id, "permissions")
 
     @ApiVersionAttribute(2, 0)
-    def delete_default_data_source_permission_for_group(self, 
-                                                       session: TableauSession, 
-                                                       project_id: str, 
-                                                       group_id: str,
-                                                       capability_name: CapabilityTypeName, 
-                                                       capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a default project data source permission for a specific group. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            group_id: The ID of the group
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("group_id", group_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/projects/{project_id}/default-permissions/datasources/groups/{group_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def query_workbook_permissions(self, session: TableauSession, workbook_id: str) -> PermissionsType:
+        """Get the permissions of a workbook."""
+        return self._query(session, "workbooks", workbook_id, "permissions")
 
     @ApiVersionAttribute(2, 0)
-    def delete_default_workbook_permission_for_user(self, 
-                                                   session: TableauSession, 
-                                                   project_id: str, 
-                                                   user_id: str,
-                                                   capability_name: CapabilityTypeName, 
-                                                   capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a default project workbook permission for a specific user. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            user_id: The ID of the user
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("user_id", user_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/projects/{project_id}/default-permissions/workbooks/users/{user_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def query_default_permissions_for_workbooks(self, session: TableauSession, project_id: str) -> PermissionsType:
+        """Get the default permissions for the workbooks of a project."""
+        return self._query(session, "projects", project_id, "default-permissions", "workbooks")
 
     @ApiVersionAttribute(2, 0)
-    def delete_default_workbook_permission_for_group(self, 
-                                                    session: TableauSession, 
-                                                    project_id: str, 
-                                                    group_id: str,
-                                                    capability_name: CapabilityTypeName, 
-                                                    capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a default project workbook permission for a specific group. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            project_id: The ID of the project
-            group_id: The ID of the group
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("project_id", project_id), 
-            ("group_id", group_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/projects/{project_id}/default-permissions/workbooks/groups/{group_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def query_default_permissions_for_data_sources(self, session: TableauSession, project_id: str) -> PermissionsType:
+        """Get the default permissions for the data sources of a project."""
+        return self._query(session, "projects", project_id, "default-permissions", "datasources")
+
+    # Deleting
 
     @ApiVersionAttribute(2, 0)
-    def delete_workbook_permission_for_user(self, 
-                                        session: TableauSession, 
-                                        workbook_id: str, 
-                                        user_id: str,
-                                        capability_name: CapabilityTypeName, 
-                                        capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a workbook permission for a specific user. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            workbook_id: The ID of the workbook
-            user_id: The ID of the user
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("workbook_id", workbook_id), 
-            ("user_id", user_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/workbooks/{workbook_id}/permissions/users/{user_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def delete_data_source_permission_for_user(
+        self,
+        session: TableauSession,
+        datasource_id: str,
+        user_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a user from a data source."""
+        path = ("datasources", datasource_id, "permissions")
+        self._send("DELETE", session, *path, "users", user_id, capability_name, capability_mode)
 
     @ApiVersionAttribute(2, 0)
-    def delete_workbook_permission_for_group(self, 
-                                            session: TableauSession, 
-                                            workbook_id: str, 
-                                            group_id: str,
-                                            capability_name: CapabilityTypeName, 
-                                            capability_mode: CapabilityTypeMode) -> None:
-        """
-        Deletes a workbook permission for a specific group. Available in all versions.
-        
-        Args:
-            session: TableauSession object
-            workbook_id: The ID of the workbook
-            group_id: The ID of the group
-            capability_name: The capability name
-            capability_mode: The capability mode
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("workbook_id", workbook_id), 
-            ("group_id", group_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/workbooks/{workbook_id}/permissions/groups/{group_id}/{capability_name.name}/{capability_mode.name}"
-        )
-        
-        self._api_client.api_request(uri, "DELETE", 204, session=session)
+    def delete_data_source_permission_for_group(
+        self,
+        session: TableauSession,
+        datasource_id: str,
+        group_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a group from a data source."""
+        path = ("datasources", datasource_id, "permissions")
+        self._send("DELETE", session, *path, "groups", group_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(3, 3)
+    def delete_flow_permission_for_user(
+        self,
+        session: TableauSession,
+        flow_id: str,
+        user_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a user from a flow."""
+        path = ("flows", flow_id, "permissions")
+        self._send("DELETE", session, *path, "users", user_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(3, 3)
+    def delete_flow_permission_for_group(
+        self,
+        session: TableauSession,
+        flow_id: str,
+        group_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a group from a flow."""
+        path = ("flows", flow_id, "permissions")
+        self._send("DELETE", session, *path, "groups", group_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(2, 0)
+    def delete_project_permission_for_user(
+        self,
+        session: TableauSession,
+        project_id: str,
+        user_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a user from a project."""
+        path = ("projects", project_id, "permissions")
+        self._send("DELETE", session, *path, "users", user_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(2, 0)
+    def delete_project_permission_for_group(
+        self,
+        session: TableauSession,
+        project_id: str,
+        group_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a group from a project."""
+        path = ("projects", project_id, "permissions")
+        self._send("DELETE", session, *path, "groups", group_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(3, 2)
+    def delete_view_permission_for_user(
+        self,
+        session: TableauSession,
+        view_id: str,
+        user_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a user from a view."""
+        path = ("views", view_id, "permissions")
+        self._send("DELETE", session, *path, "users", user_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(3, 2)
+    def delete_view_permission_for_group(
+        self,
+        session: TableauSession,
+        view_id: str,
+        group_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a group from a view."""
+        path = ("views", view_id, "permissions")
+        self._send("DELETE", session, *path, "groups", group_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(2, 0)
+    def delete_workbook_permission_for_user(
+        self,
+        session: TableauSession,
+        workbook_id: str,
+        user_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a user from a workbook."""
+        path = ("workbooks", workbook_id, "permissions")
+        self._send("DELETE", session, *path, "users", user_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(2, 0)
+    def delete_workbook_permission_for_group(
+        self,
+        session: TableauSession,
+        workbook_id: str,
+        group_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a group from a workbook."""
+        path = ("workbooks", workbook_id, "permissions")
+        self._send("DELETE", session, *path, "groups", group_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(2, 0)
+    def delete_default_data_source_permission_for_user(
+        self,
+        session: TableauSession,
+        project_id: str,
+        user_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a user from the default data source permissions of a project."""
+        path = ("projects", project_id, "default-permissions", "datasources")
+        self._send("DELETE", session, *path, "users", user_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(2, 0)
+    def delete_default_data_source_permission_for_group(
+        self,
+        session: TableauSession,
+        project_id: str,
+        group_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a group from the default data source permissions of a project."""
+        path = ("projects", project_id, "default-permissions", "datasources")
+        self._send("DELETE", session, *path, "groups", group_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(2, 0)
+    def delete_default_workbook_permission_for_user(
+        self,
+        session: TableauSession,
+        project_id: str,
+        user_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a user from the default workbook permissions of a project."""
+        path = ("projects", project_id, "default-permissions", "workbooks")
+        self._send("DELETE", session, *path, "users", user_id, capability_name, capability_mode)
+
+    @ApiVersionAttribute(2, 0)
+    def delete_default_workbook_permission_for_group(
+        self,
+        session: TableauSession,
+        project_id: str,
+        group_id: str,
+        capability_name: CapabilityTypeName,
+        capability_mode: CapabilityTypeMode,
+    ) -> None:
+        """Remove one capability of a group from the default workbook permissions of a project."""
+        path = ("projects", project_id, "default-permissions", "workbooks")
+        self._send("DELETE", session, *path, "groups", group_id, capability_name, capability_mode)
+
+    def _add(self, session: TableauSession, body: PermissionsType, *path: Any) -> PermissionsType:
+        if not body.grantee_capabilities:
+            raise ValueError("Argument 'grantee_capabilities' cannot be empty")
+        return self._one(PermissionsType, "PUT", session, *path, body=body)
+
+    def _query(self, session: TableauSession, *path: Any) -> PermissionsType:
+        return self._one(PermissionsType, "GET", session, *path)

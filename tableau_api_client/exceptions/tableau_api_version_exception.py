@@ -1,33 +1,24 @@
-from typing import Tuple
+"""Raised for an endpoint newer than the REST API version in use."""
+
+from .tableau_exception import TableauException
 
 
-class TableauApiVersionException(Exception):
+class TableauApiVersionException(TableauException):
+    """The endpoint needs a newer REST API version than the client speaks. Nothing was sent.
+
+    Attributes:
+        endpoint_name: The endpoint, for example ``flows.run_flow``.
+        version_required: The endpoint's minimum version as (major, minor).
+        current_version: The client's version as (major, minor).
     """
-    Exception raised when the current Tableau API version is too low for a specific endpoint.
-    """
-    
-    def __init__(self, endpoint_name: str, version_required: Tuple[int, int], current_version: Tuple[int, int]):
-        """
-        Initialize the exception.
-        
-        Args:
-            endpoint_name: Name of the endpoint that requires a higher version
-            version_required: Required version as a tuple (major, minor)
-            current_version: Current API version as a tuple (major, minor)
-        """
+
+    def __init__(self, endpoint_name: str, version_required: tuple[int, int], current_version: tuple[int, int]) -> None:
         self.endpoint_name = endpoint_name
         self.version_required = version_required
         self.current_version = current_version
-        super().__init__(self.message)
-    
-    @property
-    def message(self) -> str:
-        """Generate the error message."""
-        current_version_str = f"{self.current_version[0]}.{self.current_version[1]}"
-        required_version_str = f"{self.version_required[0]}.{self.version_required[1]}"
-        
-        return (f"Current Tableau Api version ({current_version_str}) is too low for endpoint: "
-                f"'{self.endpoint_name}'. Version required: {required_version_str}")
-    
+        super().__init__(endpoint_name, version_required, current_version)
+
     def __str__(self) -> str:
-        return self.message
+        required = ".".join(map(str, self.version_required))
+        current = ".".join(map(str, self.current_version))
+        return f"'{self.endpoint_name}' needs Tableau REST API {required}, but this client speaks {current}"

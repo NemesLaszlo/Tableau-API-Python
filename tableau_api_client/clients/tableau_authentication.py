@@ -1,207 +1,109 @@
-from typing import Optional, TYPE_CHECKING
-from tableau_api_client.models.ts_api import SiteType, TableauCredentialsType, UserType
-from tableau_api_client.models.tableau_session import TableauSession
-from tableau_api_client.attributes.api_version_attribute import ApiVersionAttribute
-from tableau_api_client.attributes.on_premise_only_attribute import OnPremiseOnlyAttribute
+"""Signing in and out."""
 
-if TYPE_CHECKING:
-    from tableau_api_client.tableau_api_client import TableauApiClient
+from __future__ import annotations
+
+from ..attributes import ApiVersionAttribute, OnPremiseOnlyAttribute
+from ..models.tableau_session import TableauSession
+from ..models.ts_api import SiteType, TableauCredentialsType, UserType
+from ._base import BaseClient
 
 
-class TableauAuthenticationClient:
-    """Client for Tableau Server authentication operations"""
-    
-    def __init__(self, api_client: "TableauApiClient"):
-        """
-        Initialize authentication client
-        
-        Args:
-            api_client: Instance of TableauApiClient
-        """
-        self._api_client = api_client
-    
+class TableauAuthenticationClient(BaseClient):
+    """Signing in and out. The sign-in methods return the session that all other calls take."""
+
+    namespace = "authentication"
+    _may_be_blank = frozenset({"new_site_content_url"})
+
     @ApiVersionAttribute(1, 0)
-    def sign_in(self, 
-                user_name: str, 
-                password: str, 
-                site_content_url: str = "", 
-                user_id_to_impersonate: Optional[str] = None) -> TableauSession:
-        """
-        Signs into Tableau Server. Available in all versions.
-        
-        Args:
-            user_name: The name of the user
-            password: The password of the user
-            site_content_url: The ContentUrl of the site to log in to. Default: ''
-            user_id_to_impersonate: The id of the user to impersonate (Optional)
-            
-        Returns:
-            TableauSession: Session object containing authentication details
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("user_name", user_name), 
-            ("password", password)
-        )
+    def sign_in(
+        self,
+        user_name: str,
+        password: str,
+        site_content_url: str = "",
+        user_id_to_impersonate: str | None = None,
+    ) -> TableauSession:
+        """Sign in with user name and password.
 
-        # Create user model for impersonation if provided
-        user_model = None
-        if user_id_to_impersonate:
-            user_model = UserType()
-            user_model.id = user_id_to_impersonate
-        
-        # Create credentials object
-        credentials = TableauCredentialsType()
-        credentials.name = user_name
-        credentials.password = password
-        credentials.site = SiteType()
-        credentials.site.content_url = site_content_url
-        credentials.user = user_model
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri("auth/signin")
-        request_body = self._api_client.get_object_as_request_content(credentials)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 200, session=None, body=request_body
-        )
-        
-        # Parse response
-        credentials_response = self._api_client.get_response_as_object(response_content, TableauCredentialsType)
-        
-        # Set the username in the response (it's not returned by the API)
-        if credentials_response and credentials_response.user:
-            credentials_response.user.name = user_name
-            
-        return TableauSession(credentials_response)
-    
-    @ApiVersionAttribute(3, 7)
-    def sign_in_with_pat(self, 
-                         token_name: str, 
-                         token: str, 
-                         site_content_url: str = "", 
-                         user_id_to_impersonate: Optional[str] = None) -> TableauSession:
-        """
-        Signs into Tableau Server with a personal access token. Versions 3.7+
-        
         Args:
-            token_name: The name of the access token
-            token: The token itself
-            site_content_url: The ContentUrl of the site to log in to. Default: ''
-            user_id_to_impersonate: The LUID of the Tableau User to impersonate. Leave None to skip impersonation
-            
-        Returns:
-            TableauSession: Session object containing authentication details
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
+            user_name: The user name.
+            password: The password.
+            site_content_url: The site's name in its URL; empty for the Default site.
+            user_id_to_impersonate: LUID of the user to act as. Server administrators only.
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("token_name", token_name), 
-            ("token", token)
-        )
-        
-        # Create user model for impersonation if provided
-        user_model = None
-        if user_id_to_impersonate:
-            user_model = UserType()
-            user_model.id = user_id_to_impersonate
-        
-        # Create credentials object
-        credentials = TableauCredentialsType()
-        credentials.personal_access_token_name = token_name
-        credentials.personal_access_token_secret = token
-        credentials.site = SiteType()
-        credentials.site.content_url = site_content_url
-        credentials.user = user_model
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri("auth/signin")
-        request_body = self._api_client.get_object_as_request_content(credentials)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 200, session=None, body=request_body
-        )
-        
-        # Parse response
-        credentials_response = self._api_client.get_response_as_object(response_content, TableauCredentialsType)
-        
-        # Set the token name as username (it's not returned by the API)
-        if credentials_response and credentials_response.user:
-            credentials_response.user.name = token_name
-            
-        return TableauSession(credentials_response)
-    
+        credentials = TableauCredentialsType(name=user_name, password=password)
+        return self._sign_in(credentials, user_name, site_content_url, user_id_to_impersonate)
+
+    @ApiVersionAttribute(3, 7)
+    def sign_in_with_pat(
+        self,
+        token_name: str,
+        token: str,
+        site_content_url: str = "",
+        user_id_to_impersonate: str | None = None,
+    ) -> TableauSession:
+        """Sign in with a personal access token, the recommended way for scripts and for Tableau Cloud.
+
+        Signing in twice with the same token ends its first session.
+
+        Args:
+            token_name: The name of the token.
+            token: The token's secret.
+            site_content_url: The site's name in its URL. Required on Tableau Cloud.
+            user_id_to_impersonate: LUID of the user to act as. Server administrators only.
+        """
+        credentials = TableauCredentialsType(personal_access_token_name=token_name, personal_access_token_secret=token)
+        return self._sign_in(credentials, token_name, site_content_url, user_id_to_impersonate)
+
+    @ApiVersionAttribute(3, 16)
+    def sign_in_with_jwt(
+        self, jwt: str, site_content_url: str = "", is_unified_access_token: bool = False
+    ) -> TableauSession:
+        """Sign in with a JSON web token issued for a connected app.
+
+        Args:
+            jwt: The encoded and signed token.
+            site_content_url: The site's name in its URL. Required on Tableau Cloud.
+            is_unified_access_token: Whether the token is a unified access token (Tableau Cloud, API 3.27).
+        """
+        credentials = TableauCredentialsType(jwt=jwt, is_uat=True if is_unified_access_token else None)
+        return self._sign_in(credentials, None, site_content_url, None)
+
     @ApiVersionAttribute(1, 0)
     def sign_out(self, session: TableauSession) -> None:
-        """
-        Signs out of Tableau Server. Available in all versions.
-        
-        Args:
-            session: The TableauSession to sign out
-            
-        Raises:
-            TableauRequestException: If the request fails
-            ValueError: If session is None
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(("session", session))
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri("auth/signout")
-        
-        self._api_client.api_request(
-            uri, "POST", 204, session=session, body=None
-        )
-    
+        """Sign out; the session's token stops working."""
+        self._send("POST", session, "auth", "signout", site=False)
+
     @ApiVersionAttribute(2, 6)
     @OnPremiseOnlyAttribute()
-    def switch_site(self, 
-                    session: TableauSession, 
-                    new_site_content_url: str) -> TableauSession:
-        """
-        Changes sites using specified Session. Not available in Tableau Online. Versions 2.6+
-        
+    def switch_site(self, session: TableauSession, new_site_content_url: str) -> TableauSession:
+        """Move to another site without signing in again.
+
         Args:
-            session: Current TableauSession
-            new_site_content_url: Content URL of the site to switch to
-            
-        Returns:
-            TableauSession: New session object for the switched site
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            TableauOnlineNotSupportedException: If used with Tableau Online
-            ValueError: If required parameters are missing
+            session: The current session. It stops working.
+            new_site_content_url: The other site's name in its URL; empty for the Default site.
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(("session", session))
-        
-        # Create site object
-        site = SiteType()
-        site.content_url = new_site_content_url
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri("auth/switchsite")
-        request_body = self._api_client.get_object_as_request_content(site)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 200, session=session, body=request_body
+        credentials = self._one(
+            TableauCredentialsType,
+            "POST",
+            session,
+            "auth",
+            "switchSite",
+            site=False,
+            body=SiteType(content_url=new_site_content_url),
         )
-        
-        # Parse response
-        credentials_response = self._api_client.get_response_as_object(response_content, TableauCredentialsType)
-        
-        # Preserve the original username
-        if credentials_response and credentials_response.user:
-            credentials_response.user.name = session.user_name
-            
-        return TableauSession(credentials_response)
+        return self._new_session(credentials, session.user_name)
+
+    def _sign_in(
+        self, credentials: TableauCredentialsType, name: str | None, site_content_url: str, impersonate: str | None
+    ) -> TableauSession:
+        credentials.site = SiteType(content_url=site_content_url)
+        if impersonate:
+            credentials.user = UserType(id=impersonate)
+        answer = self._one(TableauCredentialsType, "POST", None, "auth", "signin", site=False, body=credentials)
+        return self._new_session(answer, name)
+
+    def _new_session(self, credentials: TableauCredentialsType, user_name: str | None) -> TableauSession:
+        # The answer does not contain the user's name.
+        session = TableauSession(credentials, user_name=user_name)
+        session._sign_out = self.sign_out
+        return session

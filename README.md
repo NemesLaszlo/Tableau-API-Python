@@ -1,334 +1,257 @@
-# Tableau API Client
+# Tableau API Client for Python
 
-A comprehensive Python client library for the Tableau Server REST API, providing easy-to-use interfaces for managing Tableau Server resources programmatically.
+[![PyPI](https://img.shields.io/pypi/v/tableau-api-client)](https://pypi.org/project/tableau-api-client/)
+[![Python](https://img.shields.io/pypi/pyversions/tableau-api-client)](https://pypi.org/project/tableau-api-client/)
+[![CI](https://github.com/NemesLaszlo/Tableau-API-Python/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/Tableau-API-Python/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/LICENSE)
 
-## Features
+A typed Python client for Tableau Server and Tableau Cloud that covers three APIs with one sign-in:
 
-- **Complete API Coverage**: Support for all major Tableau Server REST API endpoints
-- **Type Safety**: Full type hints and auto-generated models from Tableau's API specification
-- **Authentication Management**: Username/password and Personal Access Token (PAT) authentication
-- **Version Compatibility**: Support for multiple Tableau API versions
-- **Pagination Support**: Built-in pagination handling for large result sets
-- **Error Handling**: Comprehensive exception handling with detailed error messages
-- **Content Management**: Query, filter, and manage workbooks, data sources, projects, users, and more
-- **Tagging System**: Add, remove, and manage tags on content
-- **Modular Design**: Organized client modules for different API domains
+- the **REST API**, with models generated from Tableau's own schema (up to version 3.30),
+- the **Metadata API**, for lineage queries in GraphQL and data quality warnings,
+- **VizPortal**, the undocumented API behind Tableau's web pages, for bulk actions and details the REST API lacks.
 
-## Installation
+![One session is used for the REST API, the Metadata API and VizPortal](https://raw.githubusercontent.com/NemesLaszlo/Tableau-API-Python/main/docs/images/overview.svg)
+
+> Not affiliated with or endorsed by Tableau or Salesforce. Tableau is a trademark of Salesforce, Inc.
+
+## Install
 
 ```bash
 pip install tableau-api-client
 ```
 
-## Quick Start
+Needs Python 3.11 or newer. The only direct dependencies are `requests` and `xsdata`.
 
-### Basic Authentication and Querying
-
-```python
-from tableau_api_client import TableauApiClient
-
-# Initialize the client
-client = TableauApiClient(
-    tableau_base_uri='https://your-tableau-server.com',
-    api_version='3.19'
-)
-
-# Sign in with username/password
-session = client.authentication.sign_in(
-    user_name='your_username',
-    password='your_password',
-    site_content_url='your_site'  # Use '' for default site with basic configuration
-)
-
-# List all projects with pagination
-all_projects = []
-page_number = 1
-
-while True:
-    pagination, projects = client.projects.query_projects(
-        session=session,
-        page_size=100,
-        page_number=page_number
-    )
-    
-    if not projects:
-        break
-        
-    all_projects.extend(projects)
-    
-    # Check if we've reached the end
-    if len(projects) < 100:
-        break
-        
-    page_number += 1
-
-for project in all_projects:
-    print(f"Project: {project.name} (ID: {project.id})")
-
-# Sign out
-client.authentication.sign_out(session)
-```
-
-### Personal Access Token Authentication
-
-```python
-# Sign in with PAT (recommended for automation)
-session = client.authentication.sign_in_with_pat(
-    token_name='your_pat_name',
-    token='your_pat_token',
-    site_content_url='your_site'
-)
-```
-
-## API Modules
-
-The client is organized into logical modules:
-
-- **authentication**: Sign in/out, manage sessions and tokens
-- **projects**: Project operations and management
-- **workbooks_views**: Workbook and view management
-- **datasources**: Data source management
-- **users_groups**: User and group management
-- **sites**: Site administration
-- **permissions**: Permission management
-- **publishing**: Publish workbooks and data sources
-- **jobs_tasks_schedules**: Background jobs and schedules
-- **server**: Server information and settings
-- **subscriptions**: Manage subscriptions
-- **favorites**: Manage favorites
-- **flows**: Tableau flows
-- **revisions**: Content revisions
-
-## Working with Content
-
-### Querying Workbooks
-
-```python
-# Get all workbooks with pagination
-all_workbooks = []
-page_number = 1
-
-while True:
-    pagination, workbooks = client.workbooks_views.query_workbooks_for_site(
-        session=session,
-        page_size=50,
-        page_number=page_number
-    )
-    
-    if not workbooks:
-        break
-        
-    all_workbooks.extend(workbooks)
-    
-    if len(workbooks) < 50:  # Last page
-        break
-        
-    page_number += 1
-
-# Display workbook information
-for workbook in all_workbooks:
-    print(f"Workbook: {workbook.name}")
-    print(f"  Project: {workbook.project.name}")
-    print(f"  Owner: {workbook.owner.name}")
-    print(f"  Created: {workbook.created_at}")
-    print(f"  Size: {workbook.size}")
-```
-
-### Querying Data Sources
-
-```python
-# Get all data sources with pagination
-pagination, datasources = client.datasources.query_data_sources(
-    session=session,
-    page_size=100,
-    sort_expression="name:asc"  # Sort by name
-)
-
-for datasource in datasources:
-    print(f"Data Source: {datasource.name}")
-    print(f"  Type: {datasource.type_value}")
-    print(f"  Project: {datasource.project.name}")
-    print(f"  Certified: {getattr(datasource, 'is_certified', False)}")
-```
-
-### Getting Detailed Information
-
-```python
-# Get detailed workbook information
-detailed_workbook = client.workbooks_views.query_workbook(
-    session=session,
-    workbook_id=workbook_id
-)
-
-print(f"Workbook: {detailed_workbook.name}")
-print(f"Description: {detailed_workbook.description}")
-print(f"Show Tabs: {detailed_workbook.show_tabs}")
-
-# List views in the workbook
-if detailed_workbook.views and detailed_workbook.views.view:
-    print("Views:")
-    for view in detailed_workbook.views.view:
-        print(f"  - {view.name} (ID: {view.id})")
-```
-
-### Content Tagging
-
-```python
-# Add tags to a workbook
-test_tags = ["production", "financial-data", "automated-refresh"]
-
-added_tags = client.workbooks_views.add_tags_to_workbook(
-    session=session,
-    workbook_id=workbook_id,
-    tags_to_add=test_tags
-)
-
-print(f"Added {len(added_tags)} tags:")
-for tag in added_tags:
-    print(f"  - {tag.label}")
-
-# Add tags to a data source
-datasource_tags = ["raw-data", "daily-refresh"]
-
-added_ds_tags = client.datasources.add_tags_to_data_source(
-    session=session,
-    datasource_id=datasource_id,
-    tags_to_add=datasource_tags
-)
-
-# Remove tags
-client.workbooks_views.delete_tag_from_workbook(
-    session=session,
-    workbook_id=workbook_id,
-    tag_name="production"
-)
-```
-
-### Filtering and Sorting
-
-```python
-# Filter workbooks by name
-pagination, filtered_workbooks = client.workbooks_views.query_workbooks_for_site(
-    session=session,
-    filter_expression="name:eq:Sales Dashboard",
-    page_size=10
-)
-
-# Sort data sources by creation date
-pagination, sorted_datasources = client.datasources.query_data_sources(
-    session=session,
-    sort_expression="createdAt:desc",
-    page_size=20
-)
-```
-
-## Advanced Usage
-
-### Custom Configuration
+## Quick start
 
 ```python
 from tableau_api_client import TableauApiClient
-import logging
+
+client = TableauApiClient("https://tableau.example.com")
+
+# Signs out at the end of the block. Leave the site out for the Default site.
+with client.authentication.sign_in_with_pat("token-name", "token-secret", "MySite") as session:
+    # paginate() fetches page after page from any list method.
+    for workbook in client.paginate(
+        client.workbooks_views.query_workbooks_for_site, session, filter_expression="projectName:eq:Finance"
+    ):
+        print(workbook.name, workbook.project.name, workbook.updated_at)
+```
+
+The client asks the server for its REST API version and uses the newest one both support. Pass `api_version="3.24"` to
+fix it.
+
+Other ways to sign in are `sign_in` (user name and password) and `sign_in_with_jwt` (connected apps). If you already
+have a token, use `TableauSession(token=..., site_id=...)`.
+
+## VizPortal
+
+VizPortal is what Tableau's web pages call. It takes the same session, and most actions accept one ID or many:
+
+```python
+vizportal = client.vizportal
+
+# Everything on the site, with owner and project already joined in.
+for workbook in vizportal.query_workbooks(session):
+    print(workbook.id, workbook.luid, workbook.name, workbook.project, workbook.owner)
+
+# Hand over all workbooks of someone who left, in one request.
+old_owner = vizportal.find_user(session, "LUID of the old owner")
+new_owner = vizportal.find_user(session, "LUID of the new owner")
+ids = [workbook.id for workbook in vizportal.query_workbooks(session) if workbook.owner_id == old_owner.id]
+if ids:
+    vizportal.change_workbooks_owner(session, ids, new_owner.id)
+
+# Run everything on a schedule now.
+nightly = next(schedule for schedule in vizportal.query_schedules(session) if schedule.name == "Nightly")
+vizportal.run_schedules(session, nightly.id)
+
+# Call any other method that the web pages use.
+answer = vizportal.request(session, "getSessionInfo")
+```
+
+VizPortal uses **integer IDs**, not the LUIDs of the REST API; the `find_*` methods translate. Tableau does not document
+or support it and may change it in any release, so test it against the version you run. The
+[VizPortal guide](https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/docs/vizportal.md) lists all methods.
+
+## Examples
+
+### Publish
+
+```python
+from tableau_api_client import ConnectionCredentialsType, ConnectionType
+
+connection = ConnectionType(
+    server_address="db.example.com",
+    connection_credentials=ConnectionCredentialsType(name="reader", password="secret", embed="true"),
+)
+workbook = client.publishing.publish_workbook_file(
+    session, "Sales.twbx", project_id, connections=[connection], overwrite=True
+)
+
+# Large files are always uploaded in parts. For slow ones, let Tableau process them in the background too:
+job = client.publishing.publish_datasource_file_as_job(session, "Sales.hyper", project_id, overwrite=True)
+client.jobs_tasks_schedules.wait_for_job(session, job, timeout=3600)
+```
+
+### Download and export
+
+```python
+from tableau_api_client import PageType, TableauImageWidth
+
+path = client.workbooks_views.save_workbook(session, workbook_id, "backup/")  # streams to disk
+
+png = client.workbooks_views.query_view_image(
+    session, view_id, TableauImageWidth.High_1568, filters=[("Region", "EMEA")], max_age=1
+)
+with open("view.png", "wb") as file:
+    file.write(png.read())
+
+pdf = client.workbooks_views.query_view_pdf(session, view_id, PageType.A4)
+```
+
+### Refresh an extract and wait
+
+```python
+from tableau_api_client import TableauJobException
+
+job = client.datasources.update_data_source_now(session, datasource_id)
+try:
+    client.jobs_tasks_schedules.wait_for_job(session, job, timeout=1800)
+except TableauJobException as error:
+    print(error)  # includes Tableau's notes on what went wrong
+```
+
+### Permissions
+
+```python
+from tableau_api_client import CapabilityTypeName, grantee_capabilities
+
+client.permissions.add_project_permissions(
+    session,
+    project_id,
+    [grantee_capabilities(group_id=group_id, allow=[CapabilityTypeName.READ], deny=[CapabilityTypeName.WRITE])],
+)
+```
+
+### Lineage
+
+```python
+query = """
+query ($first: Int, $after: String) {
+  workbooksConnection(first: $first, after: $after) {
+    nodes { name upstreamTables { name database { name } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}"""
+for workbook in client.metadata.graphql_nodes(session, query):
+    print(workbook["name"], [table["name"] for table in workbook["upstreamTables"]])
+```
+
+### Endpoints without a method
+
+`client.request` reaches any REST endpoint, and the models cover the whole schema:
+
+```python
+answer = client.request("GET", session, "sites", session.site_id, "virtualConnections", params=[("pageSize", 100)])
+for connection in answer.virtual_connections.virtual_connection:
+    print(connection.name)
+```
+
+## What is covered
+
+| Attribute of the client | Content |
+|---|---|
+| `authentication` | Sign in with password, personal access token or JWT; impersonate; switch site; sign out |
+| `workbooks_views` | Workbooks and views: query, download, export (PNG, PDF, CSV, Excel, PowerPoint), tag, refresh, update |
+| `custom_views` | Custom views: query, export, rename, change owner, delete |
+| `datasources` | Published data sources and their connections |
+| `flows` | Prep flows, runs, tasks and linked tasks |
+| `publishing` | Workbooks, data sources and flows of any size |
+| `projects` | Projects |
+| `permissions` | Permissions on content and default permissions of projects |
+| `users_groups`, `group_sets` | Users, groups, Active Directory imports, group sets |
+| `jobs_tasks_schedules` | Background jobs, extract refresh tasks, server schedules |
+| `subscriptions`, `data_alerts`, `webhooks` | Notifications |
+| `favorites`, `revisions` | Favorites, earlier versions of content |
+| `sites`, `server` | Sites, server information |
+| `metadata` | GraphQL, databases, tables, columns, data quality warnings |
+| `vizportal` | [Workbooks, data sources, projects, users, groups, schedules, extract refreshes, subscriptions](https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/docs/vizportal.md) |
+
+Each method has a docstring, and each request it sends is listed in
+[`tests/all_requests.txt`](https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/tests/all_requests.txt).
+
+## Compared with the official library
+
+[`tableauserverclient`](https://github.com/tableau/server-client-python) is Tableau's own library. This comparison is
+with its version 0.42 (December 2026):
+
+| | `tableau-api-client` | `tableauserverclient` |
+|---|---|---|
+| Maintained by Tableau | no | **yes** |
+| VizPortal | **yes** | no |
+| Models | generated from Tableau's XML schema 3.30 | written by hand |
+| Signed-in state | in a session object you pass, so one client serves many users and sites | in the `Server` object |
+| Endpoints without a method | `client.request` with typed models | build the request yourself |
+| Virtual connections, OIDC settings, extension settings | through `client.request` | **own methods** |
+| Hidden pagination | `client.paginate(...)`, `vizportal` iterators | `Pager`, `QuerySet` |
+
+If you want support from Tableau, use the official library. If you need VizPortal or work with many users at once, this
+one fits better. Both can be used side by side.
+
+## Behavior worth knowing
+
+- **Errors.** Everything the package raises derives from `TableauException`. `TableauRequestException` carries
+  `status_code` and Tableau's own `details` (`code`, `summary`, `detail`). Network failures come as the exceptions of
+  `requests`.
+- **Checks before sending.** An endpoint newer than the API version raises `TableauApiVersionException`; a server-only
+  one on Tableau Cloud raises `TableauOnlineNotSupportedException`. With `strict_api_version_check=False` the first is
+  only logged.
+- **Retries.** HTTP 429 is retried after the time the server asks for. Reads are also retried after 502, 503, 504 or a
+  lost connection. Other writes are never repeated, as the first attempt may have worked.
+- **Redirects.** Tokens and passwords are not sent to another host or from https to http.
+- **Threads.** A client can be shared between threads. In async code, use `await asyncio.to_thread(method, ...)`.
+- **Newer servers.** Elements the schema does not know are ignored. An unknown enum value is kept as text, with a
+  warning.
+
+```python
 from datetime import timedelta
 
-# Configure logging
-logging.basicConfig(level=logging.DEBUG)
-logger = logging.getLogger('tableau_client')
-
-# Initialize with custom settings
 client = TableauApiClient(
-    tableau_base_uri='https://your-server.com',
-    api_version='3.19',
-    logger=logger,
+    "https://tableau.example.com",
+    api_version="3.24",
     timeout=timedelta(minutes=10),
-    ignore_ssl_errors=False  # Set to True for self-signed certificates
+    ca_bundle="company-ca.pem",
+    max_retries=5,
 )
 ```
 
-### Error Handling
+How the parts work together is described in
+[docs/architecture.md](https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/docs/architecture.md).
 
-```python
-from tableau_api_client.exceptions import (
-    TableauRequestException,
-    TableauApiVersionException,
-    TableauOnlineNotSupportedException
-)
+## Upgrading from 1.x
 
-try:
-    session = client.authentication.sign_in(username, password, site_name)
-    
-    # Perform operations
-    pagination, projects = client.projects.query_projects(session)
-    
-except TableauRequestException as e:
-    print(f"Request failed: {e.message}")
-    print(f"Status code: {e.status_code}")
-    if e.has_details:
-        print(f"Error details: {e.details}")
-        
-except TableauApiVersionException as e:
-    print(f"API version too low: {e.message}")
-    print(f"Required: {e.version_required}, Current: {e.current_version}")
-    
-except TableauOnlineNotSupportedException as e:
-    print(f"Feature not available in Tableau Online: {e.message}")
+Method names and the order of their arguments are the same. The
+[changelog](https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/CHANGELOG.md) lists what is different; most
+important are Python 3.11 as the minimum, models that take keyword arguments only, and errors raised where 1.x returned
+`None`.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+python -m pytest        # needs no Tableau: a local server plays its part
+ruff check . && ruff format --check . && mypy
+python scripts/generate_models.py 3.30   # rebuild the models from Tableau's schema
 ```
 
-### Publishing Content
+The tests check requests and answers against that local server, not against every Tableau release. If something behaves
+differently on yours, please [open an issue](https://github.com/NemesLaszlo/Tableau-API-Python/issues).
 
-```python
-# Publishing a workbook
-with open('my_workbook.twbx', 'rb') as workbook_file:
-    published_workbook = client.publishing.publish_workbook(
-        session=session,
-        project_id='project-id',
-        workbook_name='My Workbook',
-        file_upload=workbook_file,
-        overwrite=True
-    )
-
-# Publishing a data source
-with open('my_datasource.tdsx', 'rb') as datasource_file:
-    published_ds = client.publishing.publish_datasource(
-        session=session,
-        project_id='project-id',
-        datasource_name='My Data Source',
-        file_upload=datasource_file
-    )
-```
-
-## API Version Compatibility
-
-The client automatically handles version compatibility and will raise `TableauApiVersionException` if you try to use a feature that requires a newer API version than configured.
-
-```python
-try:
-    # This method might require API version 3.0+
-    result = client.some_advanced_feature(session)
-except TableauApiVersionException as e:
-    print(f"Upgrade to API version {e.version_required} to use this feature")
-    print(f"Current version: {e.current_version}")
-```
-
-## Supported Tableau Versions
-
-- Tableau Server 2018.1 and later
-- Tableau Online (Cloud)
-- API versions
-
-## Requirements
-
-- Python 3.7+
-- requests >= 2.28.0
-- xsdata[lxml] >= 23.8
-- typing-extensions >= 4.0.0
-- urllib3 >= 2.5.0
+`tests/test_live.py` runs read-only checks against a real server when `TABLEAU_URL`, `TABLEAU_TOKEN_NAME`,
+`TABLEAU_TOKEN_SECRET` and `TABLEAU_SITE` are set.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/LICENSE) file for details.
-
-## Support
-
-- [GitHub Issues](https://github.com/NemesLaszlo/Tableau-API-Python/issues)
-- [Tableau REST API Documentation](https://help.tableau.com/current/api/rest_api/en-us/REST/rest_api.htm)
+[MIT](https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/LICENSE)

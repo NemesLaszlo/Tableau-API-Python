@@ -1,563 +1,416 @@
+"""Background jobs, extract refresh tasks and schedules."""
+
+from __future__ import annotations
+
+import time as clock
+from collections.abc import Iterable
 from datetime import time
-from typing import Optional, List, Tuple, TYPE_CHECKING
+
 from xsdata.models.datatype import XmlTime
 
-from tableau_api_client.attributes.api_version_attribute import ApiVersionAttribute
-from tableau_api_client.attributes.on_premise_only_attribute import OnPremiseOnlyAttribute
-from tableau_api_client.models.tableau_session import TableauSession
-from tableau_api_client.models.ts_api import (
-    JobType, TaskExtractRefreshType, TaskType, TaskRunFlowType, ScheduleType,
-    PaginationType, BackgroundJobType, ExtractType, TaskListType,
-    BackgroundJobListType, ExtractListType, ScheduleListType,
-    ScheduleTypeFrequency, ScheduleTypeType, ScheduleTypeExecutionOrder,
-    IntervalType, IntervalTypeMinutes, IntervalTypeHours, IntervalTypeWeekDay,
-    FrequencyDetailsType
+from ..attributes import ApiVersionAttribute, OnPremiseOnlyAttribute
+from ..exceptions import TableauJobException
+from ..models.tableau_session import TableauSession
+from ..models.ts_api import (
+    BackgroundJobListType,
+    BackgroundJobType,
+    ExtractListType,
+    ExtractType,
+    FrequencyDetailsType,
+    IntervalType,
+    IntervalTypeHours,
+    IntervalTypeMinutes,
+    IntervalTypeValue,
+    IntervalTypeWeekDay,
+    JobType,
+    PaginationType,
+    ScheduleListType,
+    ScheduleType,
+    ScheduleTypeExecutionOrder,
+    ScheduleTypeFrequency,
+    ScheduleTypeType,
+    TaskExtractRefreshType,
+    TaskListType,
+    TaskRunFlowType,
+    TaskType,
+    TsRequest,
 )
+from ._base import BaseClient
 
-if TYPE_CHECKING:
-    from tableau_api_client.tableau_api_client import TableauApiClient
+WeekDays = IntervalTypeWeekDay | Iterable[IntervalTypeWeekDay]
+MonthDay = int | IntervalTypeValue
 
 
-class TableauJobsTasksSchedulesClient:
-    """Client for Tableau Server jobs, tasks, and schedules operations"""
-    
-    def __init__(self, api_client: "TableauApiClient"):
-        """
-        Initialize jobs, tasks, and schedules client
-        
-        Args:
-            api_client: Instance of TableauApiClient
-        """
-        self._api_client = api_client
-    
+class TableauJobsTasksSchedulesClient(BaseClient):
+    """Background jobs, extract refresh tasks and the schedules of a Tableau Server."""
+
+    namespace = "jobs_tasks_schedules"
+
+    # Jobs
+
     @ApiVersionAttribute(3, 1)
     def cancel_job(self, session: TableauSession, job_id: str) -> None:
-        """
-        Cancels a job specified by job ID. Versions 3.1+
-        
-        Args:
-            session: TableauSession object
-            job_id: The ID of the job to cancel
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("job_id", job_id)
-        )
-        
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/jobs/{job_id}")
-        
-        self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=None
-        )
-    
+        """Cancel a job."""
+        self._send("PUT", session, "jobs", job_id)
+
     @ApiVersionAttribute(2, 0)
     def query_job(self, session: TableauSession, job_id: str) -> JobType:
-        """
-        Gets the details of a specific job. Versions 2.0+
-        
+        """Get the state of a job. ``finish_code`` is 0 for success, 1 for an error and 2 for cancelled."""
+        return self._one(JobType, "GET", session, "jobs", job_id)
+
+    @ApiVersionAttribute(2, 0)
+    def wait_for_job(
+        self, session: TableauSession, job: JobType | str, timeout: float | None = None, poll_interval: float = 5
+    ) -> JobType:
+        """Wait until a job has finished.
+
         Args:
-            session: TableauSession object
-            job_id: The ID of the job to query
-            
+            session: The session to use.
+            job: The job, as returned by a method that starts one, or its LUID.
+            timeout: Longest time to wait, in seconds. No limit by default.
+            poll_interval: Seconds between two checks.
+
         Returns:
-            JobType: Job details
-            
+            The finished job.
+
         Raises:
-            TableauRequestException: If the request fails
-            ValueError: If required parameters are missing
+            TableauJobException: The job failed or was cancelled.
+            TimeoutError: The job was not finished in time. It goes on running.
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("job_id", job_id)
-        )
-        
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/jobs/{job_id}")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session, body=None
-        )
-        
-        return self._api_client.get_response_as_object(response_content, JobType)
-    
+        job_id = job.id if isinstance(job, JobType) else job
+        deadline = None if timeout is None else clock.monotonic() + timeout
+        while True:
+            state = self.query_job(session, job_id or "")
+            if state.completed_at is not None:
+                if state.finish_code:
+                    raise TableauJobException(state)
+                return state
+            wait = poll_interval
+            if deadline is not None:
+                wait = min(wait, deadline - clock.monotonic())
+                if wait <= 0:
+                    raise TimeoutError(f"Job {job_id} did not finish within {timeout} s")
+            clock.sleep(wait)
+
     @ApiVersionAttribute(3, 1)
-    def query_jobs(self, 
-                   session: TableauSession,
-                   page_size: int = 100, 
-                   page_number: int = 1, 
-                   filter_expression: Optional[str] = None) -> Tuple[PaginationType, List[BackgroundJobType]]:
-        """
-        Returns a list of active jobs on the specified site. Versions 3.1+
-        
-        Args:
-            session: TableauSession object
-            page_size: The number of items to return in one response (1-1000, default: 100)
-            page_number: The offset for paging (default: 1)
-            filter_expression: An expression to filter jobs
-            
-        Returns:
-            Tuple containing pagination info and list of background jobs
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If parameters are invalid
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(("session", session))
-        self._api_client.check_parameters_between(
-            ("page_size", page_size, 1, 1000),
-            ("page_number", page_number, 1, 2147483647)
+    def query_jobs(
+        self,
+        session: TableauSession,
+        page_size: int = 100,
+        page_number: int = 1,
+        filter_expression: str | None = None,
+    ) -> tuple[PaginationType, list[BackgroundJobType]]:
+        """List the jobs of the site, one page at a time, for example with the filter ``status:eq:Failed``."""
+        return self._page(
+            BackgroundJobListType,
+            lambda found: found.background_job,
+            session,
+            "jobs",
+            page_size=page_size,
+            page_number=page_number,
+            params=[("filter", filter_expression)],
         )
-        
-        url_params = [
-            ("pageSize", str(page_size)),
-            ("pageNumber", str(page_number))
-        ]
-        
-        if filter_expression:
-            url_params.append(("filter", filter_expression))
-        
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/jobs", *url_params)
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session, body=None
-        )
-        
-        pagination, job_list = self._api_client.get_response_as_objects(
-            response_content, PaginationType, BackgroundJobListType
-        )
-        
-        jobs = job_list.background_job if job_list and job_list.background_job else []
-        return pagination, jobs
-    
+
+    # Extract refresh tasks
+
     @ApiVersionAttribute(2, 6)
     def get_extract_refresh_task(self, session: TableauSession, task_id: str) -> TaskExtractRefreshType | None:
-        """
-        Returns information about the specified extract refresh task. Versions 2.6+
-        
-        Args:
-            session: TableauSession object
-            task_id: The ID of the extract refresh task
-            
-        Returns:
-            TaskExtractRefreshType: Extract refresh task details
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("task_id", task_id)
-        )
-        
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/tasks/{task_id}")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session, body=None
-        )
-        
-        task = self._api_client.get_response_as_object(response_content, TaskType)
-        
-        if task and task.extract_refresh:
-            return task.extract_refresh
+        """Get an extract refresh task."""
+        return self._one(TaskType, "GET", session, "tasks", "extractRefreshes", task_id).extract_refresh
 
-        return None
-    
     @ApiVersionAttribute(2, 6)
-    def get_extract_refresh_tasks(self, session: TableauSession) -> Tuple[List[TaskExtractRefreshType], List[TaskRunFlowType], List[ScheduleType]]:
-        """
-        Returns a list of extract refresh tasks for the site. Versions 2.6+
-        
-        Args:
-            session: TableauSession object
-            
+    def get_extract_refresh_tasks(
+        self, session: TableauSession
+    ) -> tuple[list[TaskExtractRefreshType], list[TaskRunFlowType], list[ScheduleType]]:
+        """List the extract refresh tasks of the site.
+
         Returns:
-            Tuple containing lists of extract refresh tasks, run flow tasks, and schedules
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If session is None
+            The extract refreshes, then the flow runs and the schedules that some versions list with them. The
+            schedule of an extract refresh is in its ``schedule``.
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(("session", session))
-        
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/tasks/extractRefreshes")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session, body=None
+        found = self._find(TaskListType, "GET", session, "tasks", "extractRefreshes")
+        tasks = found.task if found else []
+        return (
+            [task.extract_refresh for task in tasks if task.extract_refresh],
+            [task.flow_run for task in tasks if task.flow_run],
+            [task.schedule for task in tasks if task.schedule],
         )
-        
-        task_list = self._api_client.get_response_as_object(response_content, TaskListType)
-        
-        extract_tasks = []
-        flow_tasks = []
-        schedules = []
-        
-        if task_list and task_list.task:
-            for task in task_list.task:
-                if task.extract_refresh:
-                    extract_tasks.append(task.extract_refresh)
-                if task.flow_run:
-                    flow_tasks.append(task.flow_run)
-                if task.schedule:
-                    schedules.append(task.schedule)
-        
-        return extract_tasks, flow_tasks, schedules
-    
+
     @ApiVersionAttribute(2, 6)
     def run_extract_refresh_task(self, session: TableauSession, task_id: str) -> JobType:
-        """
-        Runs the specified extract refresh task. Versions 2.6+
-        
-        Args:
-            session: TableauSession object
-            task_id: The ID of the extract refresh task to run
-            
-        Returns:
-            JobType: Information about the started job
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("task_id", task_id)
-        )
-        
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/tasks/extractRefreshes/{task_id}/runNow")
-        request_body = self._api_client.get_object_as_request_content(None)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 200, session=session, body=request_body
-        )
-        
-        return self._api_client.get_response_as_object(response_content, JobType)
-        
-    def _create_schedule(self, 
-                        session: TableauSession,
-                        name: str, 
-                        priority: int,
-                        frequency: ScheduleTypeFrequency,
-                        schedule_type: ScheduleTypeType,
-                        execution_order: ScheduleTypeExecutionOrder,
-                        start_time: time,
-                        end_time: Optional[time] = None,
-                        intervals: Optional[List[IntervalType]] = None) -> ScheduleType:
-        """
-        Internal method to create a schedule with specified parameters.
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("name", name)
-        )
-        self._api_client.check_parameters_between(
-            ("priority", priority, 1, 100)
-        )
-        
-        frequency_details = FrequencyDetailsType()
-        frequency_details.start = XmlTime.from_time(start_time)       
-        if end_time:
-            frequency_details.end = XmlTime.from_time(end_time)       
-        if intervals:
-            frequency_details.intervals = FrequencyDetailsType.Intervals(interval=intervals)
-        
-        # Create schedule object
-        schedule = ScheduleType()
-        schedule.name = name
-        schedule.priority = priority
-        schedule.type_value = schedule_type
-        schedule.frequency = frequency
-        schedule.execution_order = execution_order
-        schedule.frequency_details = frequency_details
-        
-        uri = self._api_client.build_uri("schedules")
-        request_body = self._api_client.get_object_as_request_content(schedule)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 200, session=session, body=request_body
-        )
-        
-        return self._api_client.get_response_as_object(response_content, ScheduleType)
-    
-    @ApiVersionAttribute(2, 3)
-    @OnPremiseOnlyAttribute()
-    def create_hourly_schedule(self,
-                              session: TableauSession,
-                              name: str,
-                              priority: int,
-                              schedule_type: ScheduleTypeType,
-                              execution_order: ScheduleTypeExecutionOrder,
-                              start_time: time,
-                              end_time: Optional[time] = None,
-                              minutes_between_jobs: Optional[IntervalTypeMinutes] = None,
-                              hours_between_jobs: Optional[IntervalTypeHours] = None) -> ScheduleType:
-        """
-        Creates a new hourly schedule on Tableau Server. Versions 2.3+
-        
-        Args:
-            session: TableauSession object
-            name: The name of the schedule
-            priority: Priority value between 1 and 100
-            schedule_type: Extract or Subscription schedule type
-            execution_order: Parallel or Serial execution
-            start_time: The time of day to start
-            end_time: The time of day to stop (optional)
-            minutes_between_jobs: Minutes between jobs (optional)
-            hours_between_jobs: Hours between jobs (optional)
-            
-        Returns:
-            ScheduleType: The created schedule
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            TableauOnlineNotSupportedException: If used with Tableau Online
-            ValueError: If parameters are invalid
-        """
-        intervals = []
-        
-        if minutes_between_jobs:
-            interval = IntervalType()
-            interval.minutes = minutes_between_jobs
-            intervals.append(interval)
-        
-        if hours_between_jobs:
-            interval = IntervalType()
-            interval.hours = hours_between_jobs
-            intervals.append(interval)
-        
-        return self._create_schedule(
-            session, name, priority, ScheduleTypeFrequency.HOURLY,
-            schedule_type, execution_order, start_time, end_time, intervals
-        )
-    
-    @ApiVersionAttribute(2, 3)
-    @OnPremiseOnlyAttribute()
-    def create_daily_schedule(self,
-                             session: TableauSession,
-                             name: str,
-                             priority: int,
-                             schedule_type: ScheduleTypeType,
-                             execution_order: ScheduleTypeExecutionOrder,
-                             start_time: time) -> ScheduleType:
-        """
-        Creates a new daily schedule on Tableau Server. Versions 2.3+
-        
-        Args:
-            session: TableauSession object
-            name: The name of the schedule
-            priority: Priority value between 1 and 100
-            schedule_type: Extract or Subscription schedule type
-            execution_order: Parallel or Serial execution
-            start_time: The time of day to run
-            
-        Returns:
-            ScheduleType: The created schedule
-        """
-        return self._create_schedule(
-            session, name, priority, ScheduleTypeFrequency.DAILY,
-            schedule_type, execution_order, start_time, None, []
-        )
-    
-    @ApiVersionAttribute(2, 3)
-    @OnPremiseOnlyAttribute()
-    def create_weekly_schedule(self,
-                              session: TableauSession,
-                              name: str,
-                              priority: int,
-                              schedule_type: ScheduleTypeType,
-                              execution_order: ScheduleTypeExecutionOrder,
-                              start_time: time,
-                              day_to_run: IntervalTypeWeekDay) -> ScheduleType:
-        """
-        Creates a new weekly schedule on Tableau Server. Versions 2.3+
-        
-        Args:
-            session: TableauSession object
-            name: The name of the schedule
-            priority: Priority value between 1 and 100
-            schedule_type: Extract or Subscription schedule type
-            execution_order: Parallel or Serial execution
-            start_time: The time of day to run
-            day_to_run: The day of week to run on
-            
-        Returns:
-            ScheduleType: The created schedule
-        """
-        interval = IntervalType()
-        interval.week_day = day_to_run
-        
-        return self._create_schedule(
-            session, name, priority, ScheduleTypeFrequency.WEEKLY,
-            schedule_type, execution_order, start_time, None, [interval]
-        )
-    
-    @ApiVersionAttribute(2, 3)
-    @OnPremiseOnlyAttribute()
-    def create_monthly_schedule(self,
-                               session: TableauSession,
-                               name: str,
-                               priority: int,
-                               schedule_type: ScheduleTypeType,
-                               execution_order: ScheduleTypeExecutionOrder,
-                               start_time: time) -> ScheduleType:
-        """
-        Creates a new monthly schedule on Tableau Server. Versions 2.3+
-        
-        Args:
-            session: TableauSession object
-            name: The name of the schedule
-            priority: Priority value between 1 and 100
-            schedule_type: Extract or Subscription schedule type
-            execution_order: Parallel or Serial execution
-            start_time: The time of day to run
-            
-        Returns:
-            ScheduleType: The created schedule
-        """
-        return self._create_schedule(
-            session, name, priority, ScheduleTypeFrequency.MONTHLY,
-            schedule_type, execution_order, start_time, None, []
-        )
-    
+        """Run an extract refresh task now. See :meth:`wait_for_job`."""
+        path = ("tasks", "extractRefreshes", task_id, "runNow")
+        return self._one(JobType, "POST", session, *path, body=TsRequest())
+
+    @ApiVersionAttribute(3, 6)
+    def delete_extract_refresh_task(self, session: TableauSession, task_id: str) -> None:
+        """Delete an extract refresh task."""
+        self._send("DELETE", session, "tasks", "extractRefreshes", task_id)
+
     @ApiVersionAttribute(2, 2)
     @OnPremiseOnlyAttribute()
-    def query_extract_refresh_tasks(self,
-                                   session: TableauSession,
-                                   schedule_id: str,
-                                   page_size: int = 100,
-                                   page_number: int = 1) -> Tuple[PaginationType, List[ExtractType]]:
-        """
-        Returns a list of the extract refresh tasks for a specified schedule. Versions 2.2+
-        
-        Args:
-            session: TableauSession object
-            schedule_id: The ID of the schedule to get extract information for
-            page_size: The number of items to return (1-1000, default: 100)
-            page_number: The offset for paging (default: 1)
-            
-        Returns:
-            Tuple containing pagination info and list of extracts
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            TableauOnlineNotSupportedException: If used with Tableau Online
-            ValueError: If parameters are invalid
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("schedule_id", schedule_id)
-        )
-        self._api_client.check_parameters_between(
-            ("page_size", page_size, 1, 1000),
-            ("page_number", page_number, 1, 2147483647)
-        )
-        
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/schedules/{schedule_id}/extracts",
-            ("pageSize", str(page_size)),
-            ("pageNumber", str(page_number))
-        )
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session, body=None
-        )
-        
-        pagination, extract_list = self._api_client.get_response_as_objects(
-            response_content, PaginationType, ExtractListType
-        )
-        
-        extracts = extract_list.extract if extract_list and extract_list.extract else []
-        return pagination, extracts
-    
-    @ApiVersionAttribute(2, 2)
-    @OnPremiseOnlyAttribute()
-    def query_schedules(self,
-                       session: TableauSession,
-                       page_size: int = 100,
-                       page_number: int = 1) -> Tuple[PaginationType, List[ScheduleType]]:
-        """
-        Returns a list of extract and subscription schedules. Versions 2.2+
-        
-        Args:
-            session: TableauSession object
-            page_size: The number of items to return (1-1000, default: 100)
-            page_number: The offset for paging (default: 1)
-            
-        Returns:
-            Tuple containing pagination info and list of schedules
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            TableauOnlineNotSupportedException: If used with Tableau Online
-            ValueError: If parameters are invalid
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(("session", session))
-        self._api_client.check_parameters_between(
-            ("page_size", page_size, 1, 1000),
-            ("page_number", page_number, 1, 2147483647)
-        )
-        
-        uri = self._api_client.build_uri(
+    def query_extract_refresh_tasks(
+        self, session: TableauSession, schedule_id: str, page_size: int = 100, page_number: int = 1
+    ) -> tuple[PaginationType, list[ExtractType]]:
+        """List the extract refreshes of a schedule, one page at a time."""
+        return self._page(
+            ExtractListType,
+            lambda found: found.extract,
+            session,
             "schedules",
-            ("pageSize", str(page_size)),
-            ("pageNumber", str(page_number))
+            schedule_id,
+            "extracts",
+            page_size=page_size,
+            page_number=page_number,
         )
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session, body=None
+
+    # Schedules
+
+    @ApiVersionAttribute(2, 2)
+    @OnPremiseOnlyAttribute()
+    def query_schedules(
+        self, session: TableauSession, page_size: int = 100, page_number: int = 1
+    ) -> tuple[PaginationType, list[ScheduleType]]:
+        """List the schedules of the server, one page at a time."""
+        return self._page(
+            ScheduleListType,
+            lambda found: found.schedule,
+            session,
+            "schedules",
+            site=False,
+            page_size=page_size,
+            page_number=page_number,
         )
-        
-        pagination, schedule_list = self._api_client.get_response_as_objects(
-            response_content, PaginationType, ScheduleListType
+
+    @ApiVersionAttribute(3, 8)
+    @OnPremiseOnlyAttribute()
+    def query_schedule(self, session: TableauSession, schedule_id: str) -> ScheduleType:
+        """Get a schedule with the details of its frequency."""
+        return self._one(ScheduleType, "GET", session, "schedules", schedule_id, site=False)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def create_hourly_schedule(
+        self,
+        session: TableauSession,
+        name: str,
+        priority: int,
+        schedule_type: ScheduleTypeType,
+        execution_order: ScheduleTypeExecutionOrder,
+        start_time: time,
+        end_time: time | None = None,
+        minutes_between_jobs: IntervalTypeMinutes | None = None,
+        hours_between_jobs: IntervalTypeHours | None = None,
+    ) -> ScheduleType:
+        """Create a schedule that runs several times a day.
+
+        Args:
+            session: The session to use.
+            name: Its name.
+            priority: 1 (first) to 100 (last).
+            schedule_type: What it runs: extract refreshes, subscriptions or flows, for example.
+            execution_order: Whether its tasks run in parallel or one after another.
+            start_time: The first run of the day.
+            end_time: No run after this time.
+            minutes_between_jobs: The interval in minutes.
+            hours_between_jobs: The interval in hours. Pass either this or the minutes.
+        """
+        details = _frequency(start_time, end_time, _hourly(minutes_between_jobs, hours_between_jobs))
+        frequency = ScheduleTypeFrequency.HOURLY
+        return self._create(session, name, priority, schedule_type, execution_order, frequency, details)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def create_daily_schedule(
+        self,
+        session: TableauSession,
+        name: str,
+        priority: int,
+        schedule_type: ScheduleTypeType,
+        execution_order: ScheduleTypeExecutionOrder,
+        start_time: time,
+    ) -> ScheduleType:
+        """Create a schedule that runs once a day. For the arguments, see :meth:`create_hourly_schedule`."""
+        details = _frequency(start_time)
+        frequency = ScheduleTypeFrequency.DAILY
+        return self._create(session, name, priority, schedule_type, execution_order, frequency, details)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def create_weekly_schedule(
+        self,
+        session: TableauSession,
+        name: str,
+        priority: int,
+        schedule_type: ScheduleTypeType,
+        execution_order: ScheduleTypeExecutionOrder,
+        start_time: time,
+        day_to_run: WeekDays,
+    ) -> ScheduleType:
+        """Create a schedule that runs on one or more days of the week.
+
+        For the other arguments, see :meth:`create_hourly_schedule`.
+        """
+        details = _frequency(start_time, intervals=_weekly(day_to_run))
+        frequency = ScheduleTypeFrequency.WEEKLY
+        return self._create(session, name, priority, schedule_type, execution_order, frequency, details)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def create_monthly_schedule(
+        self,
+        session: TableauSession,
+        name: str,
+        priority: int,
+        schedule_type: ScheduleTypeType,
+        execution_order: ScheduleTypeExecutionOrder,
+        start_time: time,
+        day_to_run: MonthDay = 1,
+    ) -> ScheduleType:
+        """Create a schedule that runs once a month, on day 1 to 31 or on ``IntervalTypeValue.LAST_DAY``.
+
+        For the other arguments, see :meth:`create_hourly_schedule`.
+        """
+        details = _frequency(start_time, intervals=_monthly(day_to_run))
+        frequency = ScheduleTypeFrequency.MONTHLY
+        return self._create(session, name, priority, schedule_type, execution_order, frequency, details)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def update_schedule(
+        self,
+        session: TableauSession,
+        schedule_id: str,
+        new_name: str | None = None,
+        new_priority: int | None = None,
+        new_execution_order: ScheduleTypeExecutionOrder | None = None,
+        new_state: str | None = None,
+    ) -> ScheduleType:
+        """Change a schedule but not when it runs. What is left None stays as it is.
+
+        Args:
+            session: The session to use.
+            schedule_id: LUID of the schedule.
+            new_name: Its new name.
+            new_priority: 1 (first) to 100 (last).
+            new_execution_order: Whether its tasks run in parallel or one after another.
+            new_state: ``Active`` or ``Suspended``.
+        """
+        _check_priority(new_priority)
+        schedule = ScheduleType(
+            name=new_name, priority=new_priority, execution_order=new_execution_order, state=new_state
         )
-        
-        schedules = schedule_list.schedule if schedule_list and schedule_list.schedule else []
-        return pagination, schedules
-    
+        return self._update(session, schedule_id, schedule)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def update_to_hourly_schedule(
+        self,
+        session: TableauSession,
+        schedule_id: str,
+        start_time: time,
+        end_time: time | None = None,
+        minutes_between_jobs: IntervalTypeMinutes | None = None,
+        hours_between_jobs: IntervalTypeHours | None = None,
+    ) -> ScheduleType:
+        """Let a schedule run several times a day."""
+        details = _frequency(start_time, end_time, _hourly(minutes_between_jobs, hours_between_jobs))
+        schedule = ScheduleType(frequency=ScheduleTypeFrequency.HOURLY, frequency_details=details)
+        return self._update(session, schedule_id, schedule)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def update_to_daily_schedule(self, session: TableauSession, schedule_id: str, start_time: time) -> ScheduleType:
+        """Let a schedule run once a day."""
+        schedule = ScheduleType(frequency=ScheduleTypeFrequency.DAILY, frequency_details=_frequency(start_time))
+        return self._update(session, schedule_id, schedule)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def update_to_weekly_schedule(
+        self, session: TableauSession, schedule_id: str, start_time: time, day_to_run: WeekDays
+    ) -> ScheduleType:
+        """Let a schedule run on one or more days of the week."""
+        details = _frequency(start_time, intervals=_weekly(day_to_run))
+        schedule = ScheduleType(frequency=ScheduleTypeFrequency.WEEKLY, frequency_details=details)
+        return self._update(session, schedule_id, schedule)
+
+    @ApiVersionAttribute(2, 3)
+    @OnPremiseOnlyAttribute()
+    def update_to_monthly_schedule(
+        self, session: TableauSession, schedule_id: str, start_time: time, day_to_run: MonthDay
+    ) -> ScheduleType:
+        """Let a schedule run once a month, on day 1 to 31 or on ``IntervalTypeValue.LAST_DAY``."""
+        details = _frequency(start_time, intervals=_monthly(day_to_run))
+        schedule = ScheduleType(frequency=ScheduleTypeFrequency.MONTHLY, frequency_details=details)
+        return self._update(session, schedule_id, schedule)
+
     @ApiVersionAttribute(2, 3)
     @OnPremiseOnlyAttribute()
     def delete_schedule(self, session: TableauSession, schedule_id: str) -> None:
-        """
-        Deletes the specified schedule. Versions 2.3+
-        
-        Args:
-            session: TableauSession object
-            schedule_id: The ID of the schedule to delete
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            TableauOnlineNotSupportedException: If used with Tableau Online
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("schedule_id", schedule_id)
+        """Delete a schedule."""
+        self._send("DELETE", session, "schedules", schedule_id, site=False)
+
+    def _create(
+        self,
+        session: TableauSession,
+        name: str,
+        priority: int,
+        schedule_type: ScheduleTypeType,
+        execution_order: ScheduleTypeExecutionOrder,
+        frequency: ScheduleTypeFrequency,
+        details: FrequencyDetailsType,
+    ) -> ScheduleType:
+        _check_priority(priority)
+        schedule = ScheduleType(
+            name=name,
+            priority=priority,
+            type_value=schedule_type,
+            execution_order=execution_order,
+            frequency=frequency,
+            frequency_details=details,
         )
-        
-        uri = self._api_client.build_uri(f"schedules/{schedule_id}")
-        
-        self._api_client.api_request(
-            uri, "DELETE", 204, session=session, body=None
-        )
+        return self._one(ScheduleType, "POST", session, "schedules", site=False, body=schedule)
+
+    def _update(self, session: TableauSession, schedule_id: str, schedule: ScheduleType) -> ScheduleType:
+        return self._one(ScheduleType, "PUT", session, "schedules", schedule_id, site=False, body=schedule)
+
+
+def _check_priority(priority: int | None) -> None:
+    if priority is not None and not 1 <= priority <= 100:
+        raise ValueError("The priority must be between 1 and 100")
+
+
+def _frequency(
+    start: time, end: time | None = None, intervals: list[IntervalType] | None = None
+) -> FrequencyDetailsType:
+    # Tableau takes whole seconds without an offset.
+    return FrequencyDetailsType(
+        start=XmlTime(start.hour, start.minute, start.second),
+        end=XmlTime(end.hour, end.minute, end.second) if end else None,
+        intervals=FrequencyDetailsType.Intervals(interval=intervals) if intervals else None,
+    )
+
+
+def _hourly(minutes: IntervalTypeMinutes | None, hours: IntervalTypeHours | None) -> list[IntervalType]:
+    if minutes is None and hours is None:
+        raise ValueError("Pass minutes_between_jobs or hours_between_jobs")
+    intervals = []
+    if minutes is not None:
+        intervals.append(IntervalType(minutes=minutes))
+    if hours is not None:
+        intervals.append(IntervalType(hours=hours))
+    return intervals
+
+
+def _weekly(days: WeekDays) -> list[IntervalType]:
+    days = [days] if isinstance(days, str) else list(days)
+    if not days:
+        raise ValueError("Pass at least one day to run")
+    return [IntervalType(week_day=day) for day in days]
+
+
+def _monthly(day: MonthDay) -> list[IntervalType]:
+    if not isinstance(day, IntervalTypeValue) and not 1 <= day <= 31:
+        raise ValueError("The day of the month must be between 1 and 31, or IntervalTypeValue.LAST_DAY")
+    return [IntervalType(month_day=day)]

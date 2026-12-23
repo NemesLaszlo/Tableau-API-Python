@@ -1,29 +1,18 @@
-import functools
-from typing import Callable
+"""Marks the REST API version that introduced an endpoint."""
+
+from collections.abc import Callable
+from typing import Any, TypeVar
+
+F = TypeVar("F", bound=Callable[..., Any])
 
 
 class ApiVersionAttribute:
-    """
-    Decorator class that specifies the minimum API version required for an endpoint.
-    """
-    
-    def __init__(self, major: int, minor: int = 0):
-        """
-        Initialize the API version attribute.
-        
-        Args:
-            major: Major version number
-            minor: Minor version number (default: 0)
-        """
-        self.min_version = (major, minor)
-    
-    def __call__(self, func: Callable) -> Callable:
+    """Sets the minimum REST API version of an endpoint method. The client checks it before each call."""
 
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            return func(*args, **kwargs)
-        
-        # Store the minimum version on the function for later use
-        wrapper.min_api_version = self.min_version
-        
-        return wrapper
+    def __init__(self, major: int, minor: int = 0) -> None:
+        self.min_version = (major, minor)
+
+    def __call__(self, func: F) -> F:
+        """Mark the method."""
+        func.min_api_version = self.min_version  # type: ignore[attr-defined]
+        return func

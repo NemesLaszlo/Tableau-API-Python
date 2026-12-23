@@ -1,45 +1,75 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "tableau_api_client"
-version = "1.0.2"
-description = "Python client for Tableau Server REST API"
+dynamic = ["version"]
+description = "Typed Python client for the Tableau REST API, the Metadata API and VizPortal, for Tableau Server and Tableau Cloud"
 readme = "README.md"
-requires-python = ">=3.7"
+requires-python = ">=3.11"
 license = "MIT"
-authors = [
-    {name = "Laszlo Nemes", email = "wow.laszlo@gmail.com"}
-]
-keywords = ["tableau", "api", "rest", "client", "server"]
+license-files = ["LICENSE"]
+authors = [{ name = "Laszlo Nemes", email = "wow.laszlo@gmail.com" }]
+keywords = ["tableau", "tableau-server", "tableau-cloud", "rest-api", "vizportal", "metadata-api", "graphql", "client"]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Office/Business",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
 ]
 dependencies = [
-    "requests>=2.28.0,<3.0.0",
-    "xsdata[lxml]>=23.8,<25.0.0",
-    "typing-extensions>=4.0.0,<5.0.0",
-    "urllib3>=2.5.0,<3.0.0"
+    "requests>=2.32,<3",
+    "xsdata>=26.11,<28",
 ]
 
 [project.optional-dependencies]
-test = [
-    "pytest>=7.0.0,<9.0.0",
-]
+test = ["pytest>=8"]
+dev = ["pytest>=8", "mypy>=1.11", "ruff>=0.6", "types-requests", "xsdata[cli,lxml]>=26.11"]
 
 [project.urls]
 Homepage = "https://github.com/NemesLaszlo/Tableau-API-Python"
-Repository = "https://github.com/NemesLaszlo/Tableau-API-Python"
-Documentation = "https://github.com/NemesLaszlo/Tableau-API-Python"
-"Bug Reports" = "https://github.com/NemesLaszlo/Tableau-API-Python/issues"
+Documentation = "https://github.com/NemesLaszlo/Tableau-API-Python#readme"
+Changelog = "https://github.com/NemesLaszlo/Tableau-API-Python/blob/main/CHANGELOG.md"
+Issues = "https://github.com/NemesLaszlo/Tableau-API-Python/issues"
 
-[tool.setuptools]
-packages = ["tableau_api_client", "tableau_api_client.models", "tableau_api_client.exceptions", "tableau_api_client.enums", "tableau_api_client.clients", "tableau_api_client.attributes"]
-include-package-data = true
+[tool.setuptools.packages.find]
+include = ["tableau_api_client*"]
 
 [tool.setuptools.package-data]
-"tableau_api_client" = ["py.typed"]
+tableau_api_client = ["py.typed"]
+
+[tool.setuptools.dynamic]
+version = { attr = "tableau_api_client._version.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["B", "C4", "E", "F", "I", "PLE", "RET", "RUF", "SIM", "UP", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"tableau_api_client/models/ts_api.py" = ["E501", "RUF", "UP"]
+
+[tool.ruff.format]
+exclude = ["tableau_api_client/models/ts_api.py"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["tableau_api_client"]
+strict = true

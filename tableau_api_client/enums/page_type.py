@@ -1,8 +1,11 @@
+"""Page size of a PDF."""
+
 from enum import Enum
 
 
 class PageType(Enum):
-    Legal = "Legal"
+    """Page size of a PDF."""
+
     A3 = "A3"
     A4 = "A4"
     A5 = "A5"
@@ -10,6 +13,7 @@ class PageType(Enum):
     Executive = "Executive"
     Folio = "Folio"
     Ledger = "Ledger"
+    Legal = "Legal"
     Letter = "Letter"
     Note = "Note"
     Quarto = "Quarto"

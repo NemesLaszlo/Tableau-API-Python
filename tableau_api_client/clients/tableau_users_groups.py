@@ -1,717 +1,282 @@
-from typing import Optional, List, Tuple, TYPE_CHECKING
-from tableau_api_client.models.ts_api import (
-    GroupType, UserType, PaginationType, JobType, GroupListType, UserListType,
-    ImportDirectiveType, ImportSourceType, SiteRoleType, SiteUserAuthSettingType
+"""Users and groups."""
+
+from __future__ import annotations
+
+from ..attributes import ApiVersionAttribute, OnPremiseOnlyAttribute
+from ..models.tableau_session import TableauSession
+from ..models.ts_api import (
+    GroupListType,
+    GroupType,
+    ImportDirectiveType,
+    ImportSourceType,
+    JobType,
+    PaginationType,
+    SiteRoleType,
+    SiteUserAuthSettingType,
+    UserListType,
+    UserType,
 )
-from tableau_api_client.models.tableau_session import TableauSession
-from tableau_api_client.attributes.api_version_attribute import ApiVersionAttribute
-from tableau_api_client.attributes.on_premise_only_attribute import OnPremiseOnlyAttribute
-
-if TYPE_CHECKING:
-    from tableau_api_client.tableau_api_client import TableauApiClient
+from ._base import BaseClient
 
 
-class TableauUsersGroupsClient:
-    """Client for Tableau Server groups and users operations"""
-    
-    def __init__(self, api_client: "TableauApiClient"):
-        """
-        Initialize groups and users client
-        
-        Args:
-            api_client: Instance of TableauApiClient
-        """
-        self._api_client = api_client
-    
+class TableauUsersGroupsClient(BaseClient):
+    """Users and groups of a site."""
+
+    namespace = "users_groups"
+
+    # Groups
+
     @ApiVersionAttribute(2, 0)
-    def create_group(self, session: TableauSession, group_name: str) -> GroupType:
-        """
-        Creates a group in Tableau Server. Available in all versions
-        
-        Args:
-            session: TableauSession object
-            group_name: The name for the new group
-            
-        Returns:
-            GroupType: The created group object
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session), 
-            ("group_name", group_name)
-        )
-        
-        # Create group object
-        group = GroupType()
-        group.name = group_name
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/groups")
-        request_body = self._api_client.get_object_as_request_content(group)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 201, session=session, body=request_body
-        )
-        
-        # Parse response
-        return self._api_client.get_response_as_object(response_content, GroupType)
-    
-    @ApiVersionAttribute(2, 0)
-    def create_group_from_active_directory(
-        self, 
-        session: TableauSession, 
-        ad_group_name: str, 
-        domain_name: str, 
-        site_role: SiteRoleType
+    def create_group(
+        self, session: TableauSession, group_name: str, minimum_site_role: SiteRoleType | None = None
     ) -> GroupType:
-        """
-        Creates a group in Tableau Server from Active Directory. 
-        This runs synchronously and may time out if the AD group contains a lot of users.
-        
+        """Create a local group.
+
         Args:
-            session: TableauSession object
-            ad_group_name: The name of the Active Directory group to import
-            domain_name: The domain of the Active Directory group to import
-            site_role: The site role to assign to users imported from Active Directory
-            
-        Returns:
-            GroupType: The created group object
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
+            session: The session to use.
+            group_name: Its name.
+            minimum_site_role: Site role its members get at least when they sign in (grant role on sign in).
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("ad_group_name", ad_group_name),
-            ("domain_name", domain_name)
-        )
-        
-        # Create import directive
-        import_directive = ImportDirectiveType()
-        import_directive.source = ImportSourceType.ACTIVE_DIRECTORY
-        import_directive.domain_name = domain_name
-        import_directive.site_role = site_role
-        
-        # Create group object
-        group = GroupType()
-        group.name = ad_group_name
-        group.import_value = import_directive
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/groups")
-        request_body = self._api_client.get_object_as_request_content(group)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 201, session=session, body=request_body
-        )
-        
-        # Parse response
-        return self._api_client.get_response_as_object(response_content, GroupType)
-    
+        group = GroupType(name=group_name, minimum_site_role=minimum_site_role)
+        return self._one(GroupType, "POST", session, "groups", body=group)
+
     @ApiVersionAttribute(2, 0)
+    @OnPremiseOnlyAttribute()
+    def create_group_from_active_directory(
+        self, session: TableauSession, ad_group_name: str, domain_name: str, site_role: SiteRoleType
+    ) -> GroupType:
+        """Import a group from Active Directory and wait for it.
+
+        Args:
+            session: The session to use.
+            ad_group_name: Name of the Active Directory group.
+            domain_name: Its domain.
+            site_role: Site role for users who are imported with it.
+        """
+        body = _imported_group(ad_group_name, domain_name, site_role)
+        return self._one(GroupType, "POST", session, "groups", body=body)
+
+    @ApiVersionAttribute(2, 0)
+    @OnPremiseOnlyAttribute()
     def create_group_from_active_directory_as_job(
-        self,
-        session: TableauSession,
-        ad_group_name: str,
-        domain_name: str,
-        site_role: SiteRoleType
+        self, session: TableauSession, ad_group_name: str, domain_name: str, site_role: SiteRoleType
     ) -> JobType:
-        """
-        Creates a group in Tableau Server from Active Directory as a background job.
-        
-        Args:
-            session: TableauSession object
-            ad_group_name: The name of the Active Directory group to import
-            domain_name: The domain of the Active Directory group to import
-            site_role: The site role to assign to users imported from Active Directory
-            
-        Returns:
-            JobType: The background job object
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("ad_group_name", ad_group_name),
-            ("domain_name", domain_name)
-        )
-        
-        # Create import directive
-        import_directive = ImportDirectiveType()
-        import_directive.source = ImportSourceType.ACTIVE_DIRECTORY
-        import_directive.domain_name = domain_name
-        import_directive.site_role = site_role
-        
-        # Create group object
-        group = GroupType()
-        group.name = ad_group_name
-        group.import_value = import_directive
-        
-        # Build URI and make request (with asJob parameter)
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/groups", ("asJob", "true"))
-        request_body = self._api_client.get_object_as_request_content(group)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 202, session=session, body=request_body
-        )
-        
-        # Parse response
-        return self._api_client.get_response_as_object(response_content, JobType)
-    
+        """Import a group from Active Directory in a background job. See ``wait_for_job``."""
+        body = _imported_group(ad_group_name, domain_name, site_role)
+        return self._one(JobType, "POST", session, "groups", params=[("asJob", True)], body=body)
+
     @ApiVersionAttribute(2, 0)
-    def update_group(self, session: TableauSession, group_id: str, new_group_name: str) -> GroupType:
-        """
-        Updates a group in Tableau Server.
-        
-        Args:
-            session: TableauSession object
-            group_id: The ID of the group to update
-            new_group_name: The new name for the group
-            
-        Returns:
-            GroupType: The updated group object
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("group_id", group_id),
-            ("new_group_name", new_group_name)
-        )
-        
-        # Create group object
-        group = GroupType()
-        group.name = new_group_name
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/groups/{group_id}")
-        request_body = self._api_client.get_object_as_request_content(group)
-        
-        response_content = self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=request_body
-        )
-        
-        # Parse response
-        return self._api_client.get_response_as_object(response_content, GroupType)
-    
-    @ApiVersionAttribute(2, 0)
-    def add_user_to_group(self, session: TableauSession, group_id: str, user_id: str) -> UserType:
-        """
-        Adds a user to a group in Tableau Server.
-        
-        Args:
-            session: TableauSession object
-            group_id: The ID of the group to add the user to
-            user_id: The ID of the user to add
-            
-        Returns:
-            UserType: The user object
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("group_id", group_id),
-            ("user_id", user_id)
-        )
-        
-        # Create user object
-        user = UserType()
-        user.id = user_id
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/groups/{group_id}/users")
-        request_body = self._api_client.get_object_as_request_content(user)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 200, session=session, body=request_body
-        )
-        
-        # Parse response
-        return self._api_client.get_response_as_object(response_content, UserType)
-    
-    @ApiVersionAttribute(2, 0)
-    def add_user_to_site(
-        self, 
-        session: TableauSession, 
-        user_name: str, 
-        site_role: SiteRoleType, 
-        auth_setting: Optional[SiteUserAuthSettingType] = None
-    ) -> UserType:
-        """
-        Adds a user to the current site.
-        
-        Args:
-            session: TableauSession object
-            user_name: The name of the user
-            site_role: The site role for the user
-            auth_setting: Authentication setting (optional)
-            
-        Returns:
-            UserType: The created user object
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("user_name", user_name)
-        )
-        
-        # Create user object
-        user = UserType()
-        user.name = user_name
-        user.site_role = site_role
-        if auth_setting is not None:
-            user.auth_setting = auth_setting
-        else:
-            user.auth_setting = SiteUserAuthSettingType.SERVER_DEFAULT
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/users")
-        request_body = self._api_client.get_object_as_request_content(user)
-        
-        response_content = self._api_client.api_request(
-            uri, "POST", 201, session=session, body=request_body
-        )
-        
-        # Parse response
-        return self._api_client.get_response_as_object(response_content, UserType)
-    
-    @ApiVersionAttribute(3, 7)
-    def get_groups_of_user(
-        self, 
-        session: TableauSession, 
-        user_id: str, 
-        page_size: int = 100, 
-        page_number: int = 1
-    ) -> Tuple[PaginationType, List[GroupType]]:
-        """
-        Gets the groups of a user. Can only be called by site/server administrators.
-        
-        Args:
-            session: TableauSession object
-            user_id: The ID of the user to get the groups for
-            page_size: The number of items to return (1-1000, default: 100)
-            page_number: The page number for paging (default: 1)
-            
-        Returns:
-            Tuple containing pagination info and list of groups
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("user_id", user_id)
-        )
-        self._api_client.check_parameters_between(
-            ("page_size", page_size, 1, 1000),
-            ("page_number", page_number, 1, 2147483647)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/users/{user_id}/groups",
-            ("pageSize", str(page_size)),
-            ("pageNumber", str(page_number))
-        )
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        # Parse response
-        pagination, group_list = self._api_client.get_response_as_objects(
-            response_content, PaginationType, GroupListType
-        )
-        
-        groups = group_list.group if group_list and group_list.group else []
-        return pagination, groups
-    
-    @ApiVersionAttribute(2, 0)
-    def get_users_in_group(
-        self, 
-        session: TableauSession, 
-        group_id: str, 
-        page_size: int = 100, 
-        page_number: int = 1
-    ) -> Tuple[PaginationType, List[UserType]]:
-        """
-        Gets users in a group.
-        
-        Args:
-            session: TableauSession object
-            group_id: The ID of the group to get the users for
-            page_size: The number of items to return (1-1000, default: 100)
-            page_number: The page number for paging (default: 1)
-            
-        Returns:
-            Tuple containing pagination info and list of users
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("group_id", group_id)
-        )
-        self._api_client.check_parameters_between(
-            ("page_size", page_size, 1, 1000),
-            ("page_number", page_number, 1, 2147483647)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(
-            f"sites/{session.site_id}/groups/{group_id}/users",
-            ("pageSize", str(page_size)),
-            ("pageNumber", str(page_number))
-        )
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        # Parse response
-        pagination, user_list = self._api_client.get_response_as_objects(
-            response_content, PaginationType, UserListType
-        )
-        
-        users = user_list.user if user_list and user_list.user else []
-        return pagination, users
-    
-    @ApiVersionAttribute(2, 0)
-    def get_users_on_site(
+    def update_group(
         self,
         session: TableauSession,
-        page_size: int = 100,
-        page_number: int = 1,
-        fields_expression: Optional[str] = None,
-        filter_expression: Optional[str] = None,
-        sort_expression: Optional[str] = None
-    ) -> Tuple[PaginationType, List[UserType]]:
-        """
-        Gets users on current site.
-        
-        Args:
-            session: TableauSession object
-            page_size: The number of items to return (1-1000, default: 100)
-            page_number: The page number for paging (default: 1)
-            fields_expression: Expression to specify fields to return (optional)
-            filter_expression: Expression to filter users (optional)
-            sort_expression: Expression to specify sort order (optional)
-            
-        Returns:
-            Tuple containing pagination info and list of users
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(("session", session))
-        self._api_client.check_parameters_between(
-            ("page_size", page_size, 1, 1000),
-            ("page_number", page_number, 1, 2147483647)
-        )
-        
-        # Build query parameters
-        params = [
-            ("pageSize", str(page_size)),
-            ("pageNumber", str(page_number))
-        ]
-        
-        if fields_expression:
-            params.append(("fields", fields_expression))
-        if filter_expression:
-            params.append(("filter", filter_expression))
-        if sort_expression:
-            params.append(("sort", sort_expression))
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/users", *params)
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        # Parse response
-        pagination, user_list = self._api_client.get_response_as_objects(
-            response_content, PaginationType, UserListType
-        )
-        
-        users = user_list.user if user_list and user_list.user else []
-        return pagination, users
-    
+        group_id: str,
+        new_group_name: str,
+        new_minimum_site_role: SiteRoleType | None = None,
+    ) -> GroupType:
+        """Rename a local group, or change the site role its members get at least."""
+        group = GroupType(name=new_group_name, minimum_site_role=new_minimum_site_role)
+        return self._one(GroupType, "PUT", session, "groups", group_id, body=group)
+
+    @ApiVersionAttribute(2, 0)
+    @OnPremiseOnlyAttribute()
+    def update_group_from_active_directory(
+        self, session: TableauSession, group_id: str, ad_group_name: str, domain_name: str, site_role: SiteRoleType
+    ) -> GroupType:
+        """Synchronize an imported group with Active Directory and wait for it."""
+        body = _imported_group(ad_group_name, domain_name, site_role)
+        return self._one(GroupType, "PUT", session, "groups", group_id, body=body)
+
+    @ApiVersionAttribute(2, 0)
+    @OnPremiseOnlyAttribute()
+    def update_group_from_active_directory_as_job(
+        self, session: TableauSession, group_id: str, ad_group_name: str, domain_name: str, site_role: SiteRoleType
+    ) -> JobType:
+        """Synchronize an imported group with Active Directory in a background job. See ``wait_for_job``."""
+        body = _imported_group(ad_group_name, domain_name, site_role)
+        return self._one(JobType, "PUT", session, "groups", group_id, params=[("asJob", True)], body=body)
+
     @ApiVersionAttribute(2, 0)
     def query_groups(
         self,
         session: TableauSession,
         page_size: int = 100,
         page_number: int = 1,
-        filter_expression: Optional[str] = None,
-        sort_expression: Optional[str] = None
-    ) -> Tuple[PaginationType, List[GroupType]]:
-        """
-        Queries groups on current site.
-        
+        filter_expression: str | None = None,
+        sort_expression: str | None = None,
+    ) -> tuple[PaginationType, list[GroupType]]:
+        """List the groups of the site, one page at a time.
+
         Args:
-            session: TableauSession object
-            page_size: The number of items to return (1-1000, default: 100)
-            page_number: The page number for paging (default: 1)
-            filter_expression: Expression to filter groups (optional)
-            sort_expression: Expression to specify sort order (optional)
-            
-        Returns:
-            Tuple containing pagination info and list of groups
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
+            session: The session to use.
+            page_size: Groups per page, at most 1000.
+            page_number: The page, starting at 1.
+            filter_expression: For example ``name:eq:Finance``.
+            sort_expression: For example ``name:asc``.
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(("session", session))
-        self._api_client.check_parameters_between(
-            ("page_size", page_size, 1, 1000),
-            ("page_number", page_number, 1, 2147483647)
+        return self._page(
+            GroupListType,
+            lambda found: found.group,
+            session,
+            "groups",
+            page_size=page_size,
+            page_number=page_number,
+            params=[("filter", filter_expression), ("sort", sort_expression)],
         )
-        
-        # Build query parameters
-        params = [
-            ("pageSize", str(page_size)),
-            ("pageNumber", str(page_number))
-        ]
-        
-        if filter_expression:
-            params.append(("filter", filter_expression))
-        if sort_expression:
-            params.append(("sort", sort_expression))
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/groups", *params)
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
+
+    @ApiVersionAttribute(2, 0)
+    def delete_group(self, session: TableauSession, group_id: str) -> None:
+        """Delete a group. Its members stay on the site."""
+        self._send("DELETE", session, "groups", group_id)
+
+    # Members
+
+    @ApiVersionAttribute(2, 0)
+    def add_user_to_group(self, session: TableauSession, group_id: str, user_id: str) -> UserType:
+        """Add a user to a group."""
+        return self._one(UserType, "POST", session, "groups", group_id, "users", body=UserType(id=user_id))
+
+    @ApiVersionAttribute(2, 0)
+    def remove_user_from_group(self, session: TableauSession, group_id: str, user_id: str) -> None:
+        """Remove a user from a group."""
+        self._send("DELETE", session, "groups", group_id, "users", user_id)
+
+    @ApiVersionAttribute(2, 0)
+    def get_users_in_group(
+        self, session: TableauSession, group_id: str, page_size: int = 100, page_number: int = 1
+    ) -> tuple[PaginationType, list[UserType]]:
+        """List the members of a group, one page at a time."""
+        return self._page(
+            UserListType,
+            lambda found: found.user,
+            session,
+            "groups",
+            group_id,
+            "users",
+            page_size=page_size,
+            page_number=page_number,
         )
-        
-        # Parse response
-        pagination, group_list = self._api_client.get_response_as_objects(
-            response_content, PaginationType, GroupListType
+
+    @ApiVersionAttribute(3, 7)
+    def get_groups_of_user(
+        self, session: TableauSession, user_id: str, page_size: int = 100, page_number: int = 1
+    ) -> tuple[PaginationType, list[GroupType]]:
+        """List the groups a user belongs to, one page at a time."""
+        return self._page(
+            GroupListType,
+            lambda found: found.group,
+            session,
+            "users",
+            user_id,
+            "groups",
+            page_size=page_size,
+            page_number=page_number,
         )
-        
-        groups = group_list.group if group_list and group_list.group else []
-        return pagination, groups
-    
+
+    # Users
+
+    @ApiVersionAttribute(2, 0)
+    def add_user_to_site(
+        self,
+        session: TableauSession,
+        user_name: str,
+        site_role: SiteRoleType,
+        auth_setting: SiteUserAuthSettingType | None = None,
+    ) -> UserType:
+        """Add a user to the site.
+
+        Args:
+            session: The session to use.
+            user_name: The user name; on Tableau Cloud the email address.
+            site_role: The site role.
+            auth_setting: How the user signs in. The site's default if None.
+        """
+        user = UserType(name=user_name, site_role=site_role, auth_setting=auth_setting)
+        return self._one(UserType, "POST", session, "users", body=user)
+
+    @ApiVersionAttribute(2, 0)
+    def get_users_on_site(
+        self,
+        session: TableauSession,
+        page_size: int = 100,
+        page_number: int = 1,
+        fields_expression: str | None = None,
+        filter_expression: str | None = None,
+        sort_expression: str | None = None,
+    ) -> tuple[PaginationType, list[UserType]]:
+        """List the users of the site, one page at a time.
+
+        Args:
+            session: The session to use.
+            page_size: Users per page, at most 1000.
+            page_number: The page, starting at 1.
+            fields_expression: The fields to return, for example ``_all_``.
+            filter_expression: For example ``siteRole:eq:Unlicensed``.
+            sort_expression: For example ``lastLogin:desc``.
+        """
+        return self._page(
+            UserListType,
+            lambda found: found.user,
+            session,
+            "users",
+            page_size=page_size,
+            page_number=page_number,
+            params=[("fields", fields_expression), ("filter", filter_expression), ("sort", sort_expression)],
+        )
+
     @ApiVersionAttribute(2, 0)
     def query_user(self, session: TableauSession, user_id: str) -> UserType:
-        """
-        Queries a user on the current site.
-        
-        Args:
-            session: TableauSession object
-            user_id: The ID of the user to get information for
-            
-        Returns:
-            UserType: The user object
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("user_id", user_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/users/{user_id}")
-        
-        response_content = self._api_client.api_request(
-            uri, "GET", 200, session=session
-        )
-        
-        # Parse response
-        return self._api_client.get_response_as_object(response_content, UserType)
-    
+        """Get a user of the site."""
+        return self._one(UserType, "GET", session, "users", user_id)
+
     @ApiVersionAttribute(2, 0)
     def update_user(
         self,
         session: TableauSession,
         user_id: str,
-        new_full_name: Optional[str] = None,
-        new_email: Optional[str] = None,
-        new_password: Optional[str] = None,
-        new_site_role: Optional[SiteRoleType] = None,
-        new_auth_setting: Optional[SiteUserAuthSettingType] = None,
-        new_display_name: Optional[str] = None
+        new_full_name: str | None = None,
+        new_email: str | None = None,
+        new_password: str | None = None,
+        new_site_role: SiteRoleType | None = None,
+        new_auth_setting: SiteUserAuthSettingType | None = None,
+        new_display_name: str | None = None,
     ) -> UserType:
-        """
-        Updates a user on the current site.
-        
+        """Change a user. What is left None stays as it is. Tableau Cloud allows only role and auth setting.
+
         Args:
-            session: TableauSession object
-            user_id: The ID of the user to update
-            new_full_name: The new full name for the user (optional)
-            new_email: The new email address for the user (optional)
-            new_password: The new password for the user (optional)
-            new_site_role: The new site role (optional)
-            new_auth_setting: The new authentication setting (optional)
-            new_display_name: The new display name (optional, experimental)
-            
-        Returns:
-            UserType: The updated user object
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
+            session: The session to use.
+            user_id: LUID of the user.
+            new_full_name: The new full name.
+            new_email: The new email address.
+            new_password: The new password.
+            new_site_role: The new site role.
+            new_auth_setting: How the user signs in.
+            new_display_name: The new name.
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("user_id", user_id)
+        user = UserType(
+            name=new_display_name,
+            full_name=new_full_name,
+            email=new_email,
+            password=new_password,
+            site_role=new_site_role,
+            auth_setting=new_auth_setting,
         )
-        
-        # Create user object with updates
-        user = UserType()
-        if new_display_name is not None:
-            user.name = new_display_name
-        if new_full_name is not None:
-            user.full_name = new_full_name
-        if new_email is not None:
-            user.email = new_email
-        if new_password is not None:
-            user.password = new_password
-        if new_site_role is not None:
-            user.site_role = new_site_role
-        if new_auth_setting is not None:
-            user.auth_setting = new_auth_setting
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/users/{user_id}")
-        request_body = self._api_client.get_object_as_request_content(user)
-        
-        response_content = self._api_client.api_request(
-            uri, "PUT", 200, session=session, body=request_body
-        )
-        
-        # Parse response
-        return self._api_client.get_response_as_object(response_content, UserType)
-    
+        return self._one(UserType, "PUT", session, "users", user_id, body=user)
+
     @ApiVersionAttribute(2, 0)
-    def remove_user_from_group(self, session: TableauSession, group_id: str, user_id: str) -> None:
-        """
-        Removes a user from a group.
-        
+    def remove_user_from_site(self, session: TableauSession, user_id: str, map_assets_to: str | None = None) -> None:
+        """Remove a user from the site.
+
         Args:
-            session: TableauSession object
-            group_id: The ID of the group to remove the user from
-            user_id: The ID of the user to remove
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
+            session: The session to use.
+            user_id: LUID of the user.
+            map_assets_to: LUID of the user who takes over the content. Without it, Tableau only unlicenses a user
+                who owns content.
         """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("group_id", group_id),
-            ("user_id", user_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/groups/{group_id}/users/{user_id}")
-        
-        self._api_client.api_request(
-            uri, "DELETE", 204, session=session
-        )
-    
-    @ApiVersionAttribute(2, 0)
-    def remove_user_from_site(self, session: TableauSession, user_id: str) -> None:
-        """
-        Removes a user from a site.
-        
-        Args:
-            session: TableauSession object
-            user_id: The ID of the user to remove
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("user_id", user_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/users/{user_id}")
-        
-        self._api_client.api_request(
-            uri, "DELETE", 204, session=session
-        )
-    
-    @ApiVersionAttribute(2, 0)
-    @OnPremiseOnlyAttribute()
-    def delete_group(self, session: TableauSession, group_id: str) -> None:
-        """
-        Deletes a group. Not available in Tableau Online.
-        
-        Args:
-            session: TableauSession object
-            group_id: The ID of the group to delete
-            
-        Raises:
-            TableauRequestException: If the request fails
-            TableauApiVersionException: If API version is too low
-            TableauOnlineNotSupportedException: If used with Tableau Online
-            ValueError: If required parameters are missing
-        """
-        self._api_client.check_endpoint_availability()
-        self._api_client.check_null_parameters(
-            ("session", session),
-            ("group_id", group_id)
-        )
-        
-        # Build URI and make request
-        uri = self._api_client.build_uri(f"sites/{session.site_id}/groups/{group_id}")
-        
-        self._api_client.api_request(
-            uri, "DELETE", 204, session=session
-        )
+        self._send("DELETE", session, "users", user_id, params=[("mapAssetsTo", map_assets_to)])
+
+
+def _imported_group(name: str, domain_name: str, site_role: SiteRoleType) -> GroupType:
+    directive = ImportDirectiveType(
+        source=ImportSourceType.ACTIVE_DIRECTORY, domain_name=domain_name, site_role=site_role
+    )
+    return GroupType(name=name, import_value=directive)

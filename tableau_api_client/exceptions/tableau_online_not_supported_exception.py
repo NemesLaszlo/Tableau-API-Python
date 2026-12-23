@@ -1,22 +1,18 @@
-class TableauOnlineNotSupportedException(Exception):
+"""Raised for server-only endpoints on Tableau Cloud."""
+
+from .tableau_exception import TableauException
+
+
+class TableauOnlineNotSupportedException(TableauException):
+    """The endpoint exists only on Tableau Server, and the client points at Tableau Cloud. Nothing was sent.
+
+    Attributes:
+        endpoint_name: The endpoint, for example ``sites.create_site``.
     """
-    Exception raised when trying to use an endpoint that is not supported in Tableau Online.
-    """
-    
-    def __init__(self, endpoint_name: str):
-        """
-        Initialize the exception.
-        
-        Args:
-            endpoint_name: Name of the endpoint that is not supported in Tableau Online
-        """
+
+    def __init__(self, endpoint_name: str) -> None:
         self.endpoint_name = endpoint_name
-        super().__init__(self.message)
-    
-    @property
-    def message(self) -> str:
-        """Generate the error message."""
-        return f"Endpoint '{self.endpoint_name}' not available in Tableau Online"
-    
+        super().__init__(endpoint_name)
+
     def __str__(self) -> str:
-        return self.message
+        return f"'{self.endpoint_name}' is not available on Tableau Cloud (formerly Tableau Online)"

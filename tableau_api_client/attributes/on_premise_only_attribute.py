@@ -1,19 +1,15 @@
-import functools
-from typing import Callable
+"""Marks endpoints that Tableau Cloud does not have."""
+
+from collections.abc import Callable
+from typing import Any, TypeVar
+
+F = TypeVar("F", bound=Callable[..., Any])
 
 
 class OnPremiseOnlyAttribute:
-    """
-    Decorator class that marks a method as only available for on-premise Tableau installations.
-    """
-    
-    def __call__(self, func: Callable) -> Callable:
+    """Marks an endpoint method as available on Tableau Server only. The client checks it before each call."""
 
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            return func(*args, **kwargs)
-        
-        # Mark the function as on-premise only
-        wrapper.on_premise_only = True
-        
-        return wrapper
+    def __call__(self, func: F) -> F:
+        """Mark the method."""
+        func.on_premise_only = True  # type: ignore[attr-defined]
+        return func
